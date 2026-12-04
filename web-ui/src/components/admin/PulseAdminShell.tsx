@@ -177,6 +177,7 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
   const isZh = i18n.language.toLowerCase().startsWith("zh");
 
   const desktop = getDesktopAPI();
+  const isFrameless = Boolean(desktop?.isFrameless);
   const [maximized, setMaximized] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -287,14 +288,14 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
   };
 
   const handleTitlebarMouseDown = (e: React.MouseEvent<HTMLElement>) => {
-    if (!desktop || e.button !== 0) return;
+    if (!desktop || !isFrameless || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("button, input, a, [data-no-drag]")) return;
     if (e.detail === 2) {
-      desktop.toggleMaximize();
+      desktop.toggleMaximize?.();
       return;
     }
-    desktop.startDrag();
+    desktop.startDrag?.();
   };
 
   const renderSidebarNav = (collapsed: boolean) => (
@@ -396,21 +397,23 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
       className="mt-desktop-app relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--mt-shell)] text-[var(--mt-ink)]"
     >
       {/* Frameless native resize handles on desktop host when not maximized */}
-      {desktop && !maximized &&
+      {desktop && isFrameless && !maximized &&
         RESIZE_HANDLES.map((h) => (
           <div
             key={h.edge}
             onMouseDown={(e) => {
-              if (e.button === 0) desktop.startResize(h.edge);
+              if (e.button === 0) desktop.startResize?.(h.edge);
             }}
             className={`fixed z-[90000] ${h.className}`}
           />
         ))}
 
-      {/* Unified Single Frameless Titlebar (38px, draggable, zero duplicate titlebars) */}
+      {/* Unified Top Toolbar (38px, seamlessly matches native dark titlebar or acts as frameless titlebar) */}
       <header
         onMouseDown={handleTitlebarMouseDown}
-        className="z-30 flex h-[38px] shrink-0 items-center justify-between gap-2 bg-[var(--mt-shell)] pl-2.5 pr-0 select-none"
+        className={`z-30 flex h-[38px] shrink-0 items-center justify-between gap-2 bg-[var(--mt-shell)] pl-2.5 select-none ${
+          isFrameless ? "pr-0" : "pr-2.5"
+        }`}
       >
         {/* Left: Brand + Sidebar Toggle */}
         <div className="flex min-w-0 items-center gap-1.5">
@@ -518,12 +521,12 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
             )}
           </div>
 
-          {/* Native Windows Minimize / Maximize / Close caption buttons (only inside Desktop EXE) */}
-          {desktop && (
+          {/* Native Windows Minimize / Maximize / Close caption buttons (only in frameless Desktop mode) */}
+          {desktop && isFrameless && (
             <div className="flex h-full items-stretch border-l border-[var(--mt-border)]">
               <button
                 type="button"
-                onClick={() => desktop.minimize()}
+                onClick={() => desktop.minimize?.()}
                 className="inline-flex w-[42px] items-center justify-center text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
                 aria-label="Minimize"
               >
@@ -531,7 +534,7 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
               </button>
               <button
                 type="button"
-                onClick={() => desktop.toggleMaximize()}
+                onClick={() => desktop.toggleMaximize?.()}
                 className="inline-flex w-[42px] items-center justify-center text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
                 aria-label={maximized ? "Restore" : "Maximize"}
               >
@@ -543,7 +546,7 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
               </button>
               <button
                 type="button"
-                onClick={() => desktop.close()}
+                onClick={() => desktop.close?.()}
                 className="inline-flex w-[44px] items-center justify-center text-[var(--mt-muted)] transition-colors hover:bg-rose-600 hover:text-white"
                 aria-label="Close"
               >

@@ -44,9 +44,13 @@ func RunDesktop() {
 		return
 	}
 
+	desktop.ResetStartupTrace()
+	desktop.TraceStartup("run-desktop:enter")
+
 	defer func() {
 		if r := recover(); r != nil {
 			detail := fmt.Sprintf("Panic: %v\n\n%s", r, string(debug.Stack()))
+			desktop.TraceStartup(fmt.Sprintf("panic: %v", r))
 			logPath := writeDesktopCrashLog(detail)
 			desktop.ShowErrorDialog(
 				"PulseDeck 启动失败",
@@ -58,29 +62,56 @@ func RunDesktop() {
 
 	guard, alreadyRunning, err := desktop.AcquireSingleInstance()
 	if err != nil {
+		desktop.TraceStartup(fmt.Sprintf("single-instance-warn: %v", err))
 		logger.Warnf("desktop", "Single-instance check warning: %v", err)
 	} else if alreadyRunning {
+		desktop.TraceStartup("single-instance:already-running-signaled")
 		logger.Infof("desktop", "PulseDeck is already running; brought existing window to front.")
 		return
 	}
 	if guard != nil {
 		defer guard.Release()
 	}
+	desktop.TraceStartup("single-instance:acquired")
 
 	localmode.SetEnabled(resolveLocalMode(true))
-	applyWorkingDirectory(true)
+	if err := applyWorkingDirectory(true); err != nil {
+		desktop.TraceStartup(fmt.Sprintf("apply-workdir-error: %v", err))
+		logPath := writeDesktopCrashLog(fmt.Sprintf("applyWorkingDirectory failed: %v", err))
+		desktop.ShowErrorDialog(
+			"PulseDeck 启动失败",
+			fmt.Sprintf("工作目录初始化失败：%v\n\n诊断日志：%s", err, logPath),
+		)
+		os.Exit(1)
+	}
+	if wd, wdErr := os.Getwd(); wdErr == nil {
+		desktop.TraceStartup("workdir:" + wd)
+	}
 
 	listenAddr, explicitListen := resolveListenAddr()
-	app, ready := initReadyApp(listenAddr)
+	desktop.TraceStartup("init-ready-app:start listen=" + listenAddr)
+	app, ready, err := initReadyApp(listenAddr, false)
+	if err != nil {
+		desktop.TraceStartup(fmt.Sprintf("init-ready-app:error %v", err))
+		logPath := writeDesktopCrashLog(fmt.Sprintf("initReadyApp(%s) failed: %v", listenAddr, err))
+		desktop.ShowErrorDialog(
+			"PulseDeck 启动失败",
+			fmt.Sprintf("本地后端初始化失败：%v\n\n诊断日志：%s", err, logPath),
+		)
+		os.Exit(1)
+	}
 	if !ready || app == nil {
+		desktop.TraceStartup("init-ready-app:not-ready")
 		return
 	}
+	desktop.TraceStartup("init-ready-app:ok")
 
 	// Only auto-fallback to an adjacent port when the user did not pin an
 	// explicit listen address and we are binding loopback.
 	allowFallback := !explicitListen && localmode.Enabled()
 	actualAddr, serverErr, err := app.StartHTTP(allowFallback)
 	if err != nil {
+		desktop.TraceStartup(fmt.Sprintf("start-http:error %v", err))
 		logPath := writeDesktopCrashLog(fmt.Sprintf("StartHTTP(%s) failed: %v", listenAddr, err))
 		desktop.ShowErrorDialog(
 			"PulseDeck 启动失败",
@@ -88,6 +119,7 @@ func RunDesktop() {
 		)
 		logger.Fatalf("desktop", "failed to start local HTTP server: %v", err)
 	}
+	desktop.TraceStartup("start-http:ok addr=" + actualAddr)
 
 	uiURL := buildDesktopEntryURL(actualAddr)
 	ctx, cancel := context.WithCancel(context.Background())

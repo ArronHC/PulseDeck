@@ -114,9 +114,9 @@ Section "$(STR_SEC_CORE)" SecCore
   SectionIn RO
   SetOutPath "$INSTDIR"
 
-  ; Stop any running instance silently before replacing binaries
-  nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /F'
-  Sleep 400
+  ; Stop any running instance (including child processes) silently before replacing binaries
+  nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /F /T'
+  Sleep 800
 
   ; Copy staged application files (PulseDeck.exe, bin\mihomo.exe, licenses, README)
   File /r "${STAGE_DIR}\*.*"
@@ -167,8 +167,8 @@ SectionEnd
 
 ; ---- Uninstaller ----
 Section "Uninstall"
-  nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /F'
-  Sleep 400
+  nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /F /T'
+  Sleep 800
 
   ; Remove startup entry & shortcuts
   DeleteRegValue HKCU "${RUN_REG_KEY}" "${APP_NAME}"

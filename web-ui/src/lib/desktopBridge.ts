@@ -10,11 +10,12 @@ export type ResizeEdge =
 
 interface PulseDeckDesktopAPI {
   isDesktop: boolean;
-  minimize: () => void;
-  toggleMaximize: () => void;
-  close: () => void;
-  startDrag: () => void;
-  startResize: (edge: ResizeEdge) => void;
+  isFrameless?: boolean;
+  minimize?: () => void;
+  toggleMaximize?: () => void;
+  close?: () => void;
+  startDrag?: () => void;
+  startResize?: (edge: ResizeEdge) => void;
   setTheme: (mode: "dark" | "light") => void;
   openExternal: (url: string) => void;
 }
