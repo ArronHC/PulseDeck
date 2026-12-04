@@ -85,7 +85,7 @@ const App = () => {
         <Theme
           appearance={resolvedAppearance}
           accentColor={color}
-          scaling="110%"
+          scaling="95%"
           className="theme-root"
           panelBackground="solid"
           style={{

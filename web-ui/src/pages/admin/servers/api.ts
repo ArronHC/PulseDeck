@@ -3,7 +3,7 @@ import { ApiError, api } from "@/lib/http";
 /**
  * 服务器列表页用到的 /api/admin/client/* 接口。
  *
- * 除 editClient 外，原实现都不检查 HTTP 状态和响应体 status：只有网络错误会进 catch 提示。
+ * 除 editClient 和 reorderClients 外，原实现都不检查 HTTP 状态和响应体 status：只有网络错误会进 catch 提示。
  * 这里保持一致：HTTP 错误（ApiError）吞掉，网络错误照常抛出。
  */
 async function ignoreHttpError(request: Promise<unknown>): Promise<void> {
@@ -21,7 +21,7 @@ export const addClient = (name: string) => post("/api/admin/client/add", { name 
 
 /** 拖拽排序：{ uuid: 序号 } */
 export const reorderClients = (order: Record<string, number>) =>
-  post("/api/admin/client/order", order);
+  api.post("/api/admin/client/order", order);
 
 export const removeClient = (uuid: string) => post(`/api/admin/client/${uuid}/remove`);
 

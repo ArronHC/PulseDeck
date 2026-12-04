@@ -107,14 +107,31 @@
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
 
-  /* Unified Status Hub Tokens (Mobbin Light) */
-  --hub-canvas: #fafafa;
-  --hub-surface: #ffffff;
-  --hub-border: #e4e4e7;
-  --hub-ink: #09090b;
-  --hub-muted: #71717a;
-  --hub-map-land: #f4f4f5;
-  --hub-map-stroke: #e4e4e7;
+  /* Unified Status Hub Tokens (Motty Frost-Mist Light) */
+  --mt-shell: #eaecef;
+  --mt-panel: #f5f6f8;
+  --mt-card: #ffffff;
+  --mt-card-subtle: #f1f3f6;
+  --mt-sidebar-active: #dcdfe5;
+  --mt-row-hover: #eef1f5;
+  --mt-row-selected: #e2e8f4;
+  --mt-border: #e1e4ea;
+  --mt-border-strong: #cfd4de;
+  --mt-ink: #161920;
+  --mt-muted: #5f6777;
+  --mt-subtle: #8b93a3;
+  --mt-accent: #16a34a;
+  --mt-accent-soft: rgba(22, 163, 74, 0.12);
+  --mt-primary-bg: #181c24;
+  --mt-primary-fg: #ffffff;
+
+  --hub-canvas: var(--mt-panel);
+  --hub-surface: var(--mt-card);
+  --hub-border: var(--mt-border);
+  --hub-ink: var(--mt-ink);
+  --hub-muted: var(--mt-muted);
+  --hub-map-land: #eceff4;
+  --hub-map-stroke: #dce1ea;
 }
 
 .dark {
@@ -150,34 +167,115 @@
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
 
-  /* Unified Status Hub Tokens (Mobbin Dark) */
-  --hub-canvas: #09090b;
-  --hub-surface: #111113;
-  --hub-border: #27272a;
-  --hub-ink: #fafafa;
-  --hub-muted: #a1a1aa;
-  --hub-map-land: #18181b;
-  --hub-map-stroke: #27272a;
+  /* Unified Status Hub Tokens (Motty Obsidian-Slate Dark) */
+  --mt-shell: #101319;
+  --mt-panel: #151922;
+  --mt-card: #1b202b;
+  --mt-card-subtle: #181d27;
+  --mt-sidebar-active: #252c3a;
+  --mt-row-hover: #202736;
+  --mt-row-selected: #2a364c;
+  --mt-border: rgba(255, 255, 255, 0.08);
+  --mt-border-strong: rgba(255, 255, 255, 0.14);
+  --mt-ink: #e8ecf4;
+  --mt-muted: #8b95a7;
+  --mt-subtle: #5f697c;
+  --mt-accent: #22c55e;
+  --mt-accent-soft: rgba(34, 197, 94, 0.14);
+  --mt-primary-bg: #eef2f8;
+  --mt-primary-fg: #11141a;
+
+  --hub-canvas: var(--mt-panel);
+  --hub-surface: var(--mt-card);
+  --hub-border: var(--mt-border);
+  --hub-ink: var(--mt-ink);
+  --hub-muted: var(--mt-muted);
+  --hub-map-land: #1d2330;
+  --hub-map-stroke: rgba(255, 255, 255, 0.09);
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+  html, body {
+    font-family: "Inter", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 13.5px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background-color: var(--mt-shell);
+    color: var(--mt-ink);
+  }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-[var(--mt-shell)] text-[var(--mt-ink)];
   }
 }
 
+/* Motty Desktop Shell: native feel — prevent accidental web text selection
+   on chrome/buttons/nav while keeping inputs, code, logs, and data selectable */
+.mt-desktop-app {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mt-desktop-app input,
+.mt-desktop-app textarea,
+.mt-desktop-app code,
+.mt-desktop-app pre,
+.mt-desktop-app .mt-selectable,
+.mt-desktop-app [contenteditable="true"] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Motty-inspired refined desktop switch override for Radix Switches */
+.rt-SwitchRoot[data-state="checked"] {
+  background-color: var(--mt-accent) !important;
+}
+
+/* Subtle row tints matching Motty's color-accented host strips */
+.mt-row-tint-blue {
+  background-color: rgba(59, 130, 246, 0.07);
+}
+.dark .mt-row-tint-blue {
+  background-color: rgba(59, 130, 246, 0.11);
+}
+.mt-row-tint-green {
+  background-color: rgba(34, 197, 94, 0.07);
+}
+.dark .mt-row-tint-green {
+  background-color: rgba(34, 197, 94, 0.10);
+}
+.mt-row-tint-amber {
+  background-color: rgba(245, 158, 11, 0.08);
+}
+.dark .mt-row-tint-amber {
+  background-color: rgba(245, 158, 11, 0.10);
+}
+.mt-row-tint-purple {
+  background-color: rgba(168, 85, 247, 0.07);
+}
+.dark .mt-row-tint-purple {
+  background-color: rgba(168, 85, 247, 0.10);
+}
+.mt-row-tint-rose {
+  background-color: rgba(239, 68, 68, 0.07);
+}
+.dark .mt-row-tint-rose {
+  background-color: rgba(239, 68, 68, 0.11);
+}
+
 ::-webkit-scrollbar {
-  width: 8px;
+  width: 6px;
+  height: 6px;
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(80,80,80,0.4);
-  border-radius: 4px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
+  background: rgba(120, 130, 148, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 130, 148, 0.48);
 }
 
 ::-webkit-scrollbar-button {

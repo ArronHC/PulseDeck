@@ -3,7 +3,10 @@ import { useTranslation } from "react-i18next";
 import {
   Activity,
   AlertTriangle,
-  CheckCircle2,
+  ChevronRight,
+  Download,
+  Ellipsis,
+  Power,
   Gauge,
   Globe,
   Info,
@@ -12,7 +15,6 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Search,
   ShieldCheck,
   Square,
   Trash2,
@@ -35,6 +37,7 @@ import {
   getLatencyBadgeClass,
   patchSubscriptionNode,
   refreshSubscription,
+  reportSpeedResults,
   streamTestSubscriptionSpeed,
   testSubscriptionPurity,
   updateSubscription,
@@ -47,7 +50,9 @@ import type {
 } from "@/types/hub";
 import { formatBytes } from "@/utils/unitHelper";
 import { countryCodeToFlagEmoji } from "@/utils/regionCode";
-import { HubCard, HubEmptyState } from "@/components/hub/HubUi";
+import { runBrowserSpeedTests } from "@/lib/browserSpeedTest";
+import { DesktopButton, DesktopFooterStatus, DesktopSearchInput, DesktopTag, DesktopToolbar } from "@/components/desktop/DesktopPrimitives";
+import { DesktopContextMenu, useDesktopContextMenu, type ContextMenuItem } from "@/components/desktop/DesktopContextMenu";
 import {
   defaultDirForField,
   type NodeSortField,
@@ -61,12 +66,14 @@ import { toast } from "sonner";
 type SpeedTestModeOption =
   | "server_http"
   | "server_download"
-  | "server_tcp";
+  | "server_tcp"
+  | "browser";
 
 const SPEED_TEST_MODES: Array<{ value: SpeedTestModeOption; labelKey: string }> = [
   { value: "server_http", labelKey: "pulse.adminSubs.modeServerHttp" },
   { value: "server_tcp", labelKey: "pulse.adminSubs.modeServerTcp" },
   { value: "server_download", labelKey: "pulse.adminSubs.modeServerDownload" },
+  { value: "browser", labelKey: "pulse.adminSubs.modeClient" },
 ];
 
 interface SpeedTestProgress {
@@ -79,7 +86,11 @@ interface SpeedTestProgress {
 }
 
 export default function SubscriptionsManagePage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const zh = i18n.language.startsWith("zh");
+  const { menu, openContextMenu, closeContextMenu } = useDesktopContextMenu();
+  const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [subscriptions, setSubscriptions] = useState<SubscriptionItem[]>([]);
   const [nodes, setNodes] = useState<SubscriptionNode[]>([]);
   const [ippureSelf, setIppureSelf] = useState<IPPureInfo | null>(null);
@@ -163,6 +174,18 @@ export default function SubscriptionsManagePage() {
       speedAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || event.isComposing) return;
+      if (subModalOpen || inspectedNode || editingNode || menu) return;
+      if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]")) return;
+      event.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, [subModalOpen, inspectedNode, editingNode, menu]);
 
   const speedTesting = speedProgress !== null;
 
@@ -347,9 +370,11 @@ export default function SubscriptionsManagePage() {
   const handleStartSpeedtest = async ({
     subscriptionId,
     nodeIds,
+    mode = speedMode,
   }: {
     subscriptionId?: number;
     nodeIds?: number[];
+    mode?: SpeedTestModeOption;
   } = {}) => {
     if (speedAbortRef.current) return;
     const explicitIds = nodeIds && nodeIds.length > 0 ? new Set(nodeIds) : null;
@@ -370,7 +395,7 @@ export default function SubscriptionsManagePage() {
 
     const controller = new AbortController();
     speedAbortRef.current = controller;
-    const matchedMode = SPEED_TEST_MODES.find((m) => m.value === speedMode);
+    const matchedMode = SPEED_TEST_MODES.find((m) => m.value === mode);
     const modeLabel = matchedMode ? t(matchedMode.labelKey) : t("pulse.adminSubs.speedtestLabel");
 
     setSpeedProgress({
@@ -388,66 +413,62 @@ export default function SubscriptionsManagePage() {
     let failedCount = 0;
     let totalCount = targets.length;
 
-    try {
-      setTestingNodeIds(new Set(targets.map((n) => n.id)));
-      const serverMode: "tcp" | "http" | "download" =
-        speedMode === "server_download"
-          ? "download"
-          : speedMode === "server_tcp"
-            ? "tcp"
-            : "http";
+    const recordResult = (id: number, status: string, current: number) => {
+      setTestingNodeIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      completed = current;
+      if (status === "ok") okCount += 1;
+      else if (status === "unknown") unknownCount += 1;
+      else failedCount += 1;
+      setSpeedProgress({ completed, total: totalCount, ok: okCount, unknown: unknownCount, failed: failedCount, modeLabel });
+    };
 
-      await streamTestSubscriptionSpeed(
-        {
-          subscription_id: subscriptionId,
-          node_ids: nodeIds,
-          mode: serverMode,
-          concurrency: 8,
-        },
-        {
-          onStart: (ev) => {
-            if (typeof ev.total === "number" && ev.total > 0) {
-              totalCount = ev.total;
-              setSpeedProgress((prev) =>
-                prev ? { ...prev, total: ev.total } : prev,
-              );
-            }
+    try {
+      setTestingNodeIds(new Set(targets.map((node) => node.id)));
+      if (mode === "browser") {
+        const results = await runBrowserSpeedTests(targets, {
+          signal: controller.signal,
+          onNodeResult: (result) => recordResult(result.node_id, result.test_status, completed + 1),
+        });
+        for (let index = 0; index < results.length; index += 1000) {
+          try {
+            const persisted = await reportSpeedResults(results.slice(index, index + 1000));
+            const byId = new Map(persisted.map((node) => [node.id, node]));
+            updateNodesAndSyncCounts((prev) => prev.map((node) => byId.get(node.id) ?? node));
+          } catch {
+            toast.warning(t("pulse.adminSubs.speedPartialSaveWarn"));
+            break;
+          }
+        }
+      } else {
+        const serverMode = mode === "server_download" ? "download" : mode === "server_tcp" ? "tcp" : "http";
+        await streamTestSubscriptionSpeed(
+          { subscription_id: subscriptionId, node_ids: nodeIds, mode: serverMode, concurrency: 8 },
+          {
+            onStart: (ev) => {
+              if (typeof ev.total === "number" && ev.total > 0) {
+                totalCount = ev.total;
+                setSpeedProgress((prev) => prev ? { ...prev, total: ev.total } : prev);
+              }
+            },
+            onNode: (ev) => {
+              const tested = ev.node;
+              updateNodesAndSyncCounts((prev) => prev.map((node) => node.id === tested.id ? tested : node));
+              if (ev.total > 0) totalCount = ev.total;
+              recordResult(tested.id, tested.test_status, ev.completed);
+            },
+            onError: (ev) => toast.error(ev.message || t("pulse.adminSubs.streamError")),
+            onDone: (ev) => {
+              completed = ev.completed ?? completed;
+              totalCount = ev.total ?? totalCount;
+            },
           },
-          onNode: (ev) => {
-            const tested = ev.node;
-            updateNodesAndSyncCounts((prev) =>
-              prev.map((n) => (n.id === tested.id ? tested : n)),
-            );
-            setTestingNodeIds((prev) => {
-              if (!prev.has(tested.id)) return prev;
-              const next = new Set(prev);
-              next.delete(tested.id);
-              return next;
-            });
-            completed = ev.completed;
-            if (ev.total > 0) totalCount = ev.total;
-            if (tested.test_status === "ok") okCount += 1;
-            else if (tested.test_status === "unknown") unknownCount += 1;
-            else failedCount += 1;
-            setSpeedProgress({
-              completed,
-              total: totalCount,
-              ok: okCount,
-              unknown: unknownCount,
-              failed: failedCount,
-              modeLabel,
-            });
-          },
-          onError: (ev) => {
-            toast.error(ev.message || t("pulse.adminSubs.streamError"));
-          },
-          onDone: (ev) => {
-            completed = ev.completed ?? completed;
-            totalCount = ev.total ?? totalCount;
-          },
-        },
-        controller.signal,
-      );
+          controller.signal,
+        );
+      }
 
       if (controller.signal.aborted) {
         toast.info(
@@ -563,792 +584,404 @@ export default function SubscriptionsManagePage() {
   };
 
   const activePurityCard = liveCheckResult || ippureSelf;
+  const batchBusy = busyGlobal !== null || busyNodeId !== null || speedTesting;
+  const latencyMode = speedMode === "server_download" ? "server_http" : speedMode;
+  const selectClass = "h-8 max-w-full rounded-[7px] border border-[var(--mt-border)] bg-[var(--mt-card)] px-2 text-xs text-[var(--mt-ink)] disabled:opacity-50";
+  const quickActionClass = "px-1.5! opacity-100 pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100";
+  const latencyLabel = t("pulse.adminSubs.latencyTest", zh ? "测延迟" : "Test latency");
+  const downloadLabel = t("pulse.adminSubs.downloadTest", zh ? "测下载" : "Test download");
+  const actionsLabel = t("pulse.subscriptions.colActions");
+
+  const syncSource = async (sub: SubscriptionItem) => {
+    setBusyGlobal("sync-source");
+    try {
+      await refreshSubscription(sub.id);
+      toast.success(t("pulse.adminSubs.refreshSubSuccess"));
+      await loadAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("pulse.adminSubs.refreshSubFailed"));
+    } finally {
+      setBusyGlobal(null);
+    }
+  };
+
+  const deleteSource = async (sub: SubscriptionItem) => {
+    if (!window.confirm(t("pulse.adminSubs.confirmDeleteSub", { name: sub.name }))) return;
+    setBusyGlobal("delete-source");
+    try {
+      await deleteSubscription(sub.id);
+      setSelectedSubId((current) => current === String(sub.id) ? "all" : current);
+      toast.success(t("pulse.adminSubs.subDeleted"));
+      await loadAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("pulse.common.deleteFailed"));
+    } finally {
+      setBusyGlobal(null);
+    }
+  };
+
+  const sourceActions = (sub: SubscriptionItem): ContextMenuItem[] => [
+    { id: "edit", label: t("pulse.adminSubs.editSubTitle"), icon: Pencil, onSelect: () => openEditSubModal(sub) },
+    ...(sub.source_type === "url" ? [{
+      id: "sync", label: t("pulse.adminSubs.refreshSubTitle"), icon: RefreshCw, disabled: batchBusy,
+      onSelect: () => void syncSource(sub),
+    }] : []),
+    { id: "test", label: t("pulse.adminSubs.testSubTitle"), icon: Zap, disabled: !sub.enabled || batchBusy, onSelect: () => void handleStartSpeedtest({ subscriptionId: sub.id }) },
+    { id: "purity", label: t("pulse.adminSubs.puritySubTitle"), icon: ShieldCheck, disabled: batchBusy, onSelect: () => void handleGlobalPurity(sub.id) },
+    { id: "delete", label: t("pulse.adminSubs.deleteSubTitle"), icon: Trash2, danger: true, dividerBefore: true, disabled: batchBusy, onSelect: () => void deleteSource(sub) },
+  ];
+
+  const checkNodePurity = async (node: SubscriptionNode) => {
+    setBusyNodeId(node.id);
+    try {
+      await testSubscriptionPurity({ node_ids: [node.id] });
+      await loadAll();
+      toast.success(t("pulse.adminSubs.nodePurityDone"));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("pulse.adminSubs.purityBatchFailed"));
+    } finally {
+      setBusyNodeId(null);
+    }
+  };
+
+  const toggleNode = async (node: SubscriptionNode) => {
+    setBusyNodeId(node.id);
+    try {
+      await patchSubscriptionNode(node.id, { enabled: !node.enabled });
+      await loadAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("pulse.common.updateFailed"));
+    } finally {
+      setBusyNodeId(null);
+    }
+  };
+
+  const nodeActions = (node: SubscriptionNode): ContextMenuItem[] => {
+    const busy = batchBusy;
+    return [
+      { id: "latency", label: latencyLabel, icon: Zap, disabled: busy, onSelect: () => void handleStartSpeedtest({ nodeIds: [node.id], mode: latencyMode }) },
+      { id: "download", label: downloadLabel, icon: Download, disabled: busy, onSelect: () => void handleStartSpeedtest({ nodeIds: [node.id], mode: "server_download" }) },
+      { id: "purity", label: t("pulse.adminSubs.testPurityTitle"), icon: ShieldCheck, disabled: busy, onSelect: () => void checkNodePurity(node) },
+      { id: "region", label: t("pulse.adminSubs.editGeoTitle"), icon: MapPin, dividerBefore: true, disabled: busy, onSelect: () => openNodeGeoModal(node) },
+      { id: "toggle", label: t(node.enabled ? "pulse.adminSubs.disableNodeTitle" : "pulse.adminSubs.enableNodeTitle"), icon: Power, disabled: busy, onSelect: () => void toggleNode(node) },
+      { id: "delete", label: t("pulse.adminSubs.deleteNodeUnavailable", zh ? "删除节点（不支持）" : "Delete node (unavailable)"), icon: Trash2, danger: true, disabled: true, onSelect: () => {} },
+    ];
+  };
+
+  const tableColumns: Array<[NodeSortField, string]> = [
+    ["name", "pulse.subscriptions.colNodeProtocol"],
+    ["country", "pulse.subscriptions.colRegionCoords"],
+    ["latency", "pulse.subscriptions.colLatency"],
+    ["download", "pulse.subscriptions.colDownload"],
+    ["fraud_score", "pulse.subscriptions.colPurity"],
+  ];
 
   return (
-    <div className="space-y-6">
-      {/* Header & Admin Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--hub-ink)]">
-            {t("pulse.adminSubs.title")}
-          </h1>
-          <p className="mt-0.5 text-xs text-[var(--hub-muted)]">
-            {t("pulse.adminSubs.subtitle")}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadAll()}
-            disabled={loading}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-2.5 text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--hub-canvas)]"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            <span>{t("pulse.common.refresh")}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={busyGlobal !== null || speedTesting}
-            onClick={() => void handleRefreshAll()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-2.5 text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--hub-canvas)] disabled:opacity-60"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${busyGlobal === "refresh" ? "animate-spin" : ""}`}
+    <div className="flex h-full min-h-0 flex-col">
+      <DesktopToolbar
+        className="shrink-0"
+        left={
+          <>
+            <DesktopSearchInput
+              inputRef={searchRef}
+              value={searchText}
+              onChange={setSearchText}
+              placeholder={t("pulse.subscriptions.searchPlaceholder")}
+              className="min-w-40 max-w-md flex-1"
             />
-            <span>{t("pulse.adminSubs.refreshAllBtn")}</span>
-          </button>
-
-          <select
-            aria-label={t("pulse.adminSubs.speedModeAria")}
-            value={speedMode}
-            disabled={speedTesting}
-            onChange={(e) => setSpeedMode(e.target.value as SpeedTestModeOption)}
-            className="h-8 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-2.5 text-xs font-medium text-[var(--hub-ink)] disabled:opacity-60"
-          >
-            {SPEED_TEST_MODES.map((m) => (
-              <option key={m.value} value={m.value}>
-                {t(m.labelKey)}
-              </option>
-            ))}
-          </select>
-
-          {speedTesting ? (
-            <button
-              type="button"
-              onClick={handleStopSpeedtest}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-2.5 text-xs font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300 dark:hover:bg-rose-900/60"
+            <select
+              aria-label={t("pulse.adminSubs.speedModeAria")}
+              title={speedMode === "browser" ? t("pulse.adminSubs.browserModeNotice") : t("pulse.adminSubs.speedModeAria")}
+              value={speedMode}
+              disabled={speedTesting}
+              onChange={(event) => setSpeedMode(event.target.value as SpeedTestModeOption)}
+              className={`${selectClass} max-w-48`}
             >
-              <Square className="h-3 w-3 fill-current" />
-              <span>{t("pulse.adminSubs.stopTestBtn")}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={busyGlobal !== null}
-              onClick={() => void handleStartSpeedtest()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-2.5 text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--hub-canvas)] disabled:opacity-60"
+              {SPEED_TEST_MODES.map(({ value, labelKey }) => <option key={value} value={value}>{t(labelKey)}</option>)}
+            </select>
+            {speedTesting ? (
+              <DesktopButton variant="danger" onClick={handleStopSpeedtest}>
+                <Square size={12} fill="currentColor" />
+                {t("pulse.adminSubs.stopTestBtn")}
+              </DesktopButton>
+            ) : (
+              <>
+                <DesktopButton disabled={batchBusy} onClick={() => void handleStartSpeedtest()}>
+                  {speedMode === "server_download" ? <Download size={14} /> : <Zap size={14} />}
+                  {speedMode === "server_download" ? downloadLabel : latencyLabel}
+                </DesktopButton>
+                {speedMode !== "server_download" && <DesktopButton disabled={batchBusy} onClick={() => void handleStartSpeedtest({ mode: "server_download" })}>
+                  <Download size={14} />
+                  {downloadLabel}
+                </DesktopButton>}
+                {speedMode === "server_download" && <DesktopButton disabled={batchBusy} onClick={() => void handleStartSpeedtest({ mode: latencyMode })}>
+                  <Zap size={14} />
+                  {latencyLabel}
+                </DesktopButton>}
+              </>
+            )}
+            <DesktopButton disabled={batchBusy} onClick={() => void handleGlobalPurity()}>
+              <ShieldCheck size={14} />
+              {busyGlobal === "purity" ? t("pulse.adminSubs.checking") : t("pulse.adminSubs.batchPurityBtn")}
+            </DesktopButton>
+          </>
+        }
+        right={
+          <>
+            <DesktopButton disabled={loading || batchBusy} onClick={() => void loadAll()} title={t("pulse.common.refresh")} aria-label={t("pulse.common.refresh")}>
+              <RefreshCw size={14} className={loading ? "animate-spin" : undefined} />
+            </DesktopButton>
+            <DesktopButton disabled={batchBusy} onClick={() => void handleRefreshAll()}>
+              <RefreshCw size={14} className={busyGlobal === "refresh" ? "animate-spin" : undefined} />
+              {t("pulse.adminSubs.refreshAllBtn")}
+            </DesktopButton>
+            <DesktopButton variant="primary" onClick={openAddModal}>
+              <Plus size={14} />
+              {t("pulse.adminSubs.addSubBtn")}
+            </DesktopButton>
+          </>
+        }
+      />
+
+      <div aria-label={t("pulse.subscriptions.allSubs")} className="flex shrink-0 items-stretch gap-1.5 overflow-x-auto border-b border-[var(--mt-border)] px-4 py-1.5">
+        <DesktopButton
+          size="xs"
+          aria-pressed={selectedSubId === "all"}
+          className={`h-auto! self-stretch ${selectedSubId === "all" ? "bg-[var(--mt-sidebar-active)]!" : ""}`}
+          onClick={() => setSelectedSubId("all")}
+        >
+          {t("common.all")}
+          <span className="font-mono text-[11px] tabular-nums text-[var(--mt-muted)]">{nodes.length}</span>
+        </DesktopButton>
+        {subscriptions.map((sub) => {
+          const expiry = formatExpiryCountdown(sub.expire);
+          const used = (sub.upload || 0) + (sub.download || 0);
+          const selected = selectedSubId === String(sub.id);
+          const traffic = sub.total > 0 ? `${formatBytes(used)} / ${formatBytes(sub.total)}` : t("pulse.subscriptions.manualPool");
+          const tooltip = [
+            sub.name,
+            sub.masked_url || sub.url,
+            traffic,
+            expiry.text,
+            t("pulse.subscriptions.syncedAt", { time: formatRelativeTime(sub.last_synced_at) }),
+            sub.auto_speed_hours && t("pulse.adminSubs.autoSpeedBadge", { hours: sub.auto_speed_hours }),
+            sub.auto_purity_hours && t("pulse.adminSubs.autoPurityBadge", { hours: sub.auto_purity_hours }),
+            sub.expire_alert_days && t("pulse.adminSubs.expireAlertBadge", { days: sub.expire_alert_days }),
+            sub.last_error && t("pulse.subscriptions.syncError", { error: sub.last_error }),
+          ].filter(Boolean).join("\n");
+          return (
+            <div
+              key={sub.id}
+              title={tooltip}
+              onContextMenu={(event) => openContextMenu(event, sourceActions(sub))}
+              className={`flex shrink-0 items-center rounded-md border border-[var(--mt-border)] ${selected ? "bg-[var(--mt-sidebar-active)]" : "bg-[var(--mt-card)] hover:bg-[var(--mt-row-hover)]"}`}
             >
-              <Zap className="h-3.5 w-3.5 text-blue-600" />
-              <span>{t("pulse.adminSubs.batchTestBtn")}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            disabled={busyGlobal !== null || speedTesting}
-            onClick={() => void handleGlobalPurity()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-2.5 text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--hub-canvas)] disabled:opacity-60"
-          >
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-            <span>{busyGlobal === "purity" ? t("pulse.adminSubs.checking") : t("pulse.adminSubs.batchPurityBtn")}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>{t("pulse.adminSubs.addSubBtn")}</span>
-          </button>
-        </div>
+              <button type="button" aria-pressed={selected} onClick={() => setSelectedSubId(String(sub.id))}
+                className="flex max-w-52 min-w-0 cursor-pointer flex-col items-start px-2 py-1 text-left">
+                <span className="flex max-w-full items-center gap-1.5 text-xs font-semibold">
+                  <span className="truncate">{sub.name}</span>
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--mt-muted)]">{sub.available_count}/{sub.node_count}</span>
+                  {!sub.enabled && <DesktopTag>{t("pulse.common.disabledShort")}</DesktopTag>}
+                  {sub.last_error && <AlertTriangle size={12} className="shrink-0 text-rose-500" />}
+                </span>
+                <span className="max-w-full truncate font-mono text-[10px] tabular-nums text-[var(--mt-muted)]">
+                  {traffic} · <span className={expiry.urgent ? "text-rose-600 dark:text-rose-400" : undefined}>{expiry.text}</span>
+                </span>
+              </button>
+              <DesktopButton variant="ghost" size="xs" aria-label={`${sub.name} · ${actionsLabel}`} aria-haspopup="menu"
+                className="mr-0.5 px-1!" onClick={(event) => openContextMenu(event, sourceActions(sub))}>
+                <Ellipsis size={14} />
+              </DesktopButton>
+            </div>
+          );
+        })}
       </div>
 
-      {/* Server Proxy Core Capability Banner / Pill */}
-      {capabilities &&
-        (capabilities.has_proxy_core ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                {t("pulse.adminSubs.proxyCoreReady")}
-                {capabilities.proxy_cores?.length
-                  ? capabilities.proxy_cores.join(", ")
-                  : t("pulse.adminSubs.installed")}
-              </span>
-            </span>
-          </div>
-        ) : (
-          <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-            <span>
-              {t("pulse.adminSubs.proxyCoreMissing")}
-            </span>
-          </div>
-        ))}
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--mt-border)] px-4 py-1.5">
+        <select aria-label={t("pulse.subscriptions.allProtocols")} value={selectedProtocol} onChange={(event) => setSelectedProtocol(event.target.value)} className={selectClass}>
+          <option value="all">{t("pulse.subscriptions.allProtocols")}</option>
+          {protocols.map((protocol) => <option key={protocol} value={protocol}>{protocol.toUpperCase()}</option>)}
+        </select>
+        <select aria-label={t("pulse.subscriptions.allCountries")} value={selectedCountry} onChange={(event) => setSelectedCountry(event.target.value)} className={selectClass}>
+          <option value="all">{t("pulse.subscriptions.allCountries")}</option>
+          {countries.map(([code, name]) => <option key={code} value={code}>{code} · {name}</option>)}
+        </select>
+        <NodeSortSelect sortBy={sortBy} sortDir={sortDir} onChange={(field, direction) => { setSortBy(field); setSortDir(direction); }} />
+        {speedMode === "browser" && <span className="text-[11px] text-[var(--mt-muted)]" title={t("pulse.adminSubs.browserModeNotice")}>
+          {t("pulse.speedMethod.browserProbeLabel")}
+        </span>}
+      </div>
 
-      {/* Subscription Sources */}
-      {subscriptions.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {subscriptions.map((sub) => {
-            const used = (sub.upload || 0) + (sub.download || 0);
-            const pct =
-              sub.total > 0 ? Math.min(100, (used / sub.total) * 100) : 0;
-            const expiry = formatExpiryCountdown(sub.expire);
-            const autoSpeedHours = sub.auto_speed_hours ?? 0;
-            const autoPurityHours = sub.auto_purity_hours ?? 0;
-            const expireAlertDays = sub.expire_alert_days ?? 0;
-            const hasAutomationBadges =
-              autoSpeedHours > 0 || autoPurityHours > 0 || expireAlertDays > 0;
-            return (
-              <HubCard key={sub.id} className="p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-semibold text-[var(--hub-ink)]">
-                        {sub.name}
-                      </span>
-                      <span className="rounded border border-[var(--hub-border)] px-1.5 py-0 font-mono text-[10px] uppercase text-[var(--hub-muted)]">
-                        {sub.source_type}
-                      </span>
-                      {!sub.enabled && (
-                        <span className="rounded bg-zinc-200 px-1.5 py-0 text-[10px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
-                          {t("pulse.common.disabledShort")}
-                        </span>
-                      )}
-                    </div>
-                    {(sub.masked_url || sub.url) && (
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--hub-muted)]">
-                        {sub.masked_url || sub.url}
-                      </div>
-                    )}
-                  </div>
-
-                  <span
-                    className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ${
-                      expiry.urgent
-                        ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
-                        : "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-                    }`}
-                  >
-                    {expiry.text}
-                  </span>
-                </div>
-
-                <div className="mt-3">
-                  <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-[var(--hub-muted)]">
-                    <span>
-                      {sub.total > 0
-                        ? `${formatBytes(used)} / ${formatBytes(sub.total)} (${pct.toFixed(1)}%)`
-                        : t("pulse.subscriptions.manualPool")}
-                    </span>
-                    <span>
-                      {t("pulse.subscriptions.availableCount", {
-                        avail: sub.available_count,
-                        total: sub.node_count,
-                      })}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
-                    <div
-                      className="h-full rounded-full bg-blue-600 dark:bg-blue-500"
-                      style={{ width: `${sub.total > 0 ? pct : 100}%` }}
-                    />
-                  </div>
-                </div>
-
-                {hasAutomationBadges && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-                    {autoSpeedHours > 0 && (
-                      <span className="rounded border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-1.5 py-0.5 text-[var(--hub-muted)]">
-                        {t("pulse.adminSubs.autoSpeedBadge", { hours: autoSpeedHours })}
-                      </span>
-                    )}
-                    {autoPurityHours > 0 && (
-                      <span className="rounded border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-1.5 py-0.5 text-[var(--hub-muted)]">
-                        {t("pulse.adminSubs.autoPurityBadge", { hours: autoPurityHours })}
-                      </span>
-                    )}
-                    {expireAlertDays > 0 && (
-                      <span className="rounded border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-1.5 py-0.5 text-[var(--hub-muted)]">
-                        {t("pulse.adminSubs.expireAlertBadge", { days: expireAlertDays })}
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {sub.last_error && (
-                  <div className="mt-2 truncate text-[11px] text-rose-500">
-                    {t("pulse.subscriptions.syncError", { error: sub.last_error })}
-                  </div>
-                )}
-
-                <div className="mt-3 flex items-center justify-between border-t border-[var(--hub-border)] pt-2.5 text-[11px] text-[var(--hub-muted)]">
-                  <span className="font-mono tabular-nums">
-                    {t("pulse.subscriptions.syncedAt", { time: formatRelativeTime(sub.last_synced_at) })}
-                  </span>
-
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openEditSubModal(sub)}
-                      title={t("pulse.adminSubs.editSubTitle")}
-                      className="rounded p-1 hover:bg-[var(--hub-canvas)] hover:text-[var(--hub-ink)]"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    {sub.source_type === "url" && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await refreshSubscription(sub.id);
-                            toast.success(t("pulse.adminSubs.refreshSubSuccess"));
-                            await loadAll();
-                          } catch (err) {
-                            toast.error(
-                              err instanceof Error ? err.message : t("pulse.adminSubs.refreshSubFailed"),
-                            );
-                          }
-                        }}
-                        title={t("pulse.adminSubs.refreshSubTitle")}
-                        className="rounded p-1 hover:bg-[var(--hub-canvas)] hover:text-[var(--hub-ink)]"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={!sub.enabled || speedTesting || busyGlobal !== null}
-                      onClick={() => void handleStartSpeedtest({ subscriptionId: sub.id })}
-                      title={t("pulse.adminSubs.testSubTitle")}
-                      className="rounded p-1 hover:bg-[var(--hub-canvas)] hover:text-blue-600 disabled:opacity-50"
-                    >
-                      <Zap className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleGlobalPurity(sub.id)}
-                      title={t("pulse.adminSubs.puritySubTitle")}
-                      className="rounded p-1 hover:bg-[var(--hub-canvas)] hover:text-emerald-600"
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (!window.confirm(t("pulse.adminSubs.confirmDeleteSub", { name: sub.name }))) return;
-                        try {
-                          await deleteSubscription(sub.id);
-                          toast.success(t("pulse.adminSubs.subDeleted"));
-                          await loadAll();
-                        } catch (err) {
-                          toast.error(
-                            err instanceof Error ? err.message : t("pulse.common.deleteFailed"),
-                          );
-                        }
-                      }}
-                      title={t("pulse.adminSubs.deleteSubTitle")}
-                      className="rounded p-1 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </HubCard>
-            );
-          })}
-        </div>
-      )}
-
-      {/* IPPure Instant Check Panel */}
-      <HubCard className="p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hub-border)] pb-3">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-            <span className="text-sm font-semibold text-[var(--hub-ink)]">
-              {t("pulse.adminSubs.ippureConsoleTitle")}
-            </span>
-            <span className="hidden sm:inline text-xs text-[var(--hub-muted)]">
-              {t("pulse.adminSubs.ippureConsoleDesc")}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+      <details className="group shrink-0 border-b border-[var(--mt-border)] bg-[var(--mt-card-subtle)]">
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-1.5 text-xs font-medium hover:bg-[var(--mt-row-hover)]">
+          <ChevronRight size={14} className="text-[var(--mt-muted)] transition-transform group-open:rotate-90" />
+          <ShieldCheck size={14} className="text-emerald-600 dark:text-emerald-400" />
+          {t("pulse.adminSubs.ippureConsoleTitle")}
+          {activePurityCard && !activePurityCard.error && <span className="font-mono text-[11px] tabular-nums text-[var(--mt-muted)]">{activePurityCard.ip}</span>}
+        </summary>
+        <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
+          <form className="flex min-w-56 flex-1 flex-wrap items-center gap-1.5" onSubmit={(event) => { event.preventDefault(); if (!checkingPurity) void handleCheckSelfOrProxy(); }}>
             <input
               value={proxyCheckUrl}
-              onChange={(e) => setProxyCheckUrl(e.target.value)}
+              onChange={(event) => setProxyCheckUrl(event.target.value)}
               placeholder={t("pulse.adminSubs.proxyPlaceholder")}
-              className="h-8 w-64 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2.5 font-mono text-xs text-[var(--hub-ink)] placeholder:text-[var(--hub-muted)]"
+              aria-label={t("pulse.adminSubs.proxyPlaceholder")}
+              className="h-8 min-w-44 flex-1 rounded-md border border-[var(--mt-border)] bg-[var(--mt-card)] px-2 font-mono text-[11px]"
             />
-            <button
-              type="button"
-              disabled={checkingPurity}
-              onClick={() => void handleCheckSelfOrProxy()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900"
-            >
-              <Gauge className="h-3.5 w-3.5" />
-              <span>
-                {checkingPurity
-                  ? t("pulse.adminSubs.checking")
-                  : proxyCheckUrl.trim()
-                    ? t("pulse.adminSubs.checkProxyBtn")
-                    : t("pulse.adminSubs.checkSelfBtn")}
+            <DesktopButton type="submit" disabled={checkingPurity}>
+              <Gauge size={14} />
+              {t(checkingPurity ? "pulse.adminSubs.checking" : proxyCheckUrl.trim() ? "pulse.adminSubs.checkProxyBtn" : "pulse.adminSubs.checkSelfBtn")}
+            </DesktopButton>
+          </form>
+          {activePurityCard?.error ? (
+            <span className="text-xs text-rose-600 dark:text-rose-400">{t("pulse.adminSubs.checkError", { error: activePurityCard.error })}</span>
+          ) : activePurityCard ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--mt-muted)]">
+              <span className={`rounded border px-1.5 font-mono tabular-nums ${getFraudTier(activePurityCard.fraud_score).badgeClass}`}>{activePurityCard.fraud_score}</span>
+              <span title={`AS${activePurityCard.asn} · ${activePurityCard.as_organization}`}>
+                {countryCodeToFlagEmoji(activePurityCard.country_code || "")} {activePurityCard.city || activePurityCard.region || activePurityCard.country}
               </span>
-            </button>
-          </div>
-        </div>
-
-        <div className="pt-3">
-          {activePurityCard ? (
-            activePurityCard.error ? (
-              <div className="text-xs text-rose-600">
-                {t("pulse.adminSubs.checkError", { error: activePurityCard.error })}
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-4 text-xs">
-                <div className="flex items-center gap-2.5">
-                  <div
-                    className={`flex h-10 w-10 items-center justify-center rounded-lg border font-mono text-sm font-bold tabular-nums ${
-                      getFraudTier(activePurityCard.fraud_score).badgeClass
-                    }`}
-                  >
-                    {activePurityCard.fraud_score}
-                  </div>
-                  <div>
-                    <div className="font-mono font-semibold text-[var(--hub-ink)]">
-                      {activePurityCard.ip}
-                    </div>
-                    <div className="text-[11px] text-[var(--hub-muted)]">
-                      {countryCodeToFlagEmoji(activePurityCard.country_code || "")}{" "}
-                      {activePurityCard.country} ·{" "}
-                      {activePurityCard.city || activePurityCard.region}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="hidden h-7 w-px bg-[var(--hub-border)] sm:block" />
-
-                <div className="space-y-0.5 font-mono text-[11px]">
-                  <div className="text-[var(--hub-ink)]">
-                    AS{activePurityCard.asn} · {activePurityCard.as_organization}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`rounded border px-1.5 py-0 text-[10px] ${
-                        activePurityCard.is_residential
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
-                          : "border-zinc-200 bg-zinc-100 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-                      }`}
-                    >
-                      {activePurityCard.is_residential ? t("pulse.purity.residentialIp") : t("pulse.purity.datacenterIp")}
-                    </span>
-                    <span
-                      className={`rounded border px-1.5 py-0 text-[10px] ${
-                        !activePurityCard.is_broadcast
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
-                          : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-300"
-                      }`}
-                    >
-                      {activePurityCard.is_broadcast ? t("pulse.purity.broadcastIp") : t("pulse.purity.nativeIp")}
-                    </span>
-                    <span className="text-[var(--hub-muted)]">
-                      {formatRelativeTime(activePurityCard.checked_at)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )
+              <DesktopTag tone={activePurityCard.is_residential ? "green" : "neutral"}>{t(activePurityCard.is_residential ? "pulse.purity.residentialIp" : "pulse.purity.datacenterIp")}</DesktopTag>
+              <DesktopTag tone={activePurityCard.is_broadcast ? "amber" : "green"}>{t(activePurityCard.is_broadcast ? "pulse.purity.broadcastIp" : "pulse.purity.nativeIp")}</DesktopTag>
+              <span>{formatRelativeTime(activePurityCard.checked_at)}</span>
+            </div>
           ) : (
-            <div className="text-xs text-[var(--hub-muted)]">
-              {t("pulse.adminSubs.noCheckRecord")}
-            </div>
+            <span className="text-[11px] text-[var(--mt-muted)]">{t("pulse.adminSubs.noCheckRecord")}</span>
           )}
         </div>
-      </HubCard>
+      </details>
 
-      {/* Node Pool Management Table */}
-      {nodes.length === 0 && !loading ? (
-        <HubEmptyState
-          icon={Globe}
-          title={t("pulse.subscriptions.emptyTitle")}
-          description={t("pulse.adminSubs.emptyDesc")}
-          action={
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 text-xs font-medium text-white dark:bg-zinc-100 dark:text-zinc-900"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t("pulse.adminSubs.importFirstSub")}</span>
-            </button>
-          }
-        />
-      ) : (
-        <HubCard className="overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hub-border)] px-4 py-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--hub-muted)]" />
-                <input
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                  placeholder={t("pulse.subscriptions.searchPlaceholder")}
-                  className="h-8 w-56 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] pl-8 pr-7 text-xs text-[var(--hub-ink)] focus:outline-none"
-                />
-                {searchText && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchText("")}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-
-              <select
-                value={selectedSubId}
-                onChange={(e) => setSelectedSubId(e.target.value)}
-                className="h-8 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2.5 text-xs text-[var(--hub-ink)]"
-              >
-                <option value="all">{t("pulse.subscriptions.allSubs")}</option>
-                {subscriptions.map((s) => (
-                  <option key={s.id} value={String(s.id)}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={selectedProtocol}
-                onChange={(e) => setSelectedProtocol(e.target.value)}
-                className="h-8 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2.5 text-xs text-[var(--hub-ink)]"
-              >
-                <option value="all">{t("pulse.subscriptions.allProtocols")}</option>
-                {protocols.map((p) => (
-                  <option key={p} value={p}>
-                    {p.toUpperCase()}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={selectedCountry}
-                onChange={(e) => setSelectedCountry(e.target.value)}
-                className="h-8 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2.5 text-xs text-[var(--hub-ink)]"
-              >
-                <option value="all">{t("pulse.subscriptions.allCountries")}</option>
-                {countries.map(([code, name]) => (
-                  <option key={code} value={code}>
-                    {code} · {name}
-                  </option>
-                ))}
-              </select>
-
-              <NodeSortSelect
-                sortBy={sortBy}
-                sortDir={sortDir}
-                onChange={(nextBy, nextDir) => {
-                  setSortBy(nextBy);
-                  setSortDir(nextDir);
-                }}
-              />
+      <div className="min-h-0 flex-1 overflow-auto px-4 pb-2" aria-busy={loading}>
+        {nodes.length === 0 && !loading ? (
+          <div className="flex max-w-md items-start gap-3 py-6">
+            <Globe size={18} className="shrink-0 text-[var(--mt-muted)]" />
+            <div>
+              <h2 className="text-sm font-semibold">{t("pulse.subscriptions.emptyTitle")}</h2>
+              <p className="mt-1 text-xs text-[var(--mt-muted)]">{t("pulse.adminSubs.emptyDesc")}</p>
             </div>
-
-            <span className="font-mono text-xs tabular-nums text-[var(--hub-muted)]">
-              {t("pulse.subscriptions.showingCount", { shown: filteredNodes.length, total: nodes.length })}
-            </span>
           </div>
-
-          {speedProgress && (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hub-border)] bg-[var(--hub-canvas)]/70 px-4 py-2.5 text-xs">
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums text-[var(--hub-ink)]">
-                    <span className="font-sans font-medium text-[var(--hub-muted)]">
-                      [{speedProgress.modeLabel}]
-                    </span>
-                    <span>
-                      {t("pulse.adminSubs.progressTesting", {
-                        completed: speedProgress.completed,
-                        total: speedProgress.total,
-                      })}
-                    </span>
-                    <span className="text-emerald-600 dark:text-emerald-400">
-                      {t("pulse.adminSubs.progressOk", { count: speedProgress.ok })}
-                    </span>
-                    {speedProgress.unknown > 0 && (
-                      <span className="text-amber-600 dark:text-amber-400">
-                        {t("pulse.adminSubs.progressUnknown", { count: speedProgress.unknown })}
-                      </span>
-                    )}
-                    <span className="text-rose-600 dark:text-rose-400">
-                      {t("pulse.adminSubs.progressFailed", { count: speedProgress.failed })}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
-                    <div
-                      className="h-full rounded-full bg-blue-600 transition-all duration-200 dark:bg-blue-500"
-                      style={{
-                        width: `${
-                          speedProgress.total > 0
-                            ? Math.min(
-                                100,
-                                (speedProgress.completed / speedProgress.total) * 100,
-                              )
-                            : 0
-                        }%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleStopSpeedtest}
-                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
-              >
-                <Square className="h-2.5 w-2.5 fill-current" />
-                <span>{t("pulse.adminSubs.stopTestBtn")}</span>
-              </button>
-            </div>
-          )}
-
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-[var(--hub-border)] bg-[var(--hub-canvas)] text-[11px] font-medium text-[var(--hub-muted)]">
-                  <SortableTableHeader
-                    label={t("pulse.subscriptions.colNodeProtocol")}
-                    column="name"
-                    sortBy={sortBy}
-                    sortDir={sortDir}
-                    onSort={handleToggleSort}
-                  />
-                  <SortableTableHeader
-                    label={t("pulse.subscriptions.colRegionCoords")}
-                    column="country"
-                    sortBy={sortBy}
-                    sortDir={sortDir}
-                    onSort={handleToggleSort}
-                  />
-                  <SortableTableHeader
-                    label={t("pulse.subscriptions.colLatency")}
-                    column="latency"
-                    sortBy={sortBy}
-                    sortDir={sortDir}
-                    onSort={handleToggleSort}
-                  />
-                  <SortableTableHeader
-                    label={t("pulse.subscriptions.colDownload")}
-                    column="download"
-                    sortBy={sortBy}
-                    sortDir={sortDir}
-                    onSort={handleToggleSort}
-                  />
-                  <SortableTableHeader
-                    label={t("pulse.subscriptions.colPurity")}
-                    column="fraud_score"
-                    sortBy={sortBy}
-                    sortDir={sortDir}
-                    onSort={handleToggleSort}
-                  />
-                  <th className="px-4 py-2.5 text-right">{t("pulse.subscriptions.colActions")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--hub-border)]">
-                {filteredNodes.map((node) => {
-                  const tier = getFraudTier(node.ippure?.fraud_score);
-                  const isTestingNode = testingNodeIds.has(node.id);
-                  const isTested = node.test_status !== "untested" || node.latency_ms !== 0;
-                  const methodBadge = isTested ? formatTestMethod(node.test_method) : null;
-                  return (
-                    <tr
-                      key={node.id}
-                      className={`transition-colors hover:bg-[var(--hub-canvas)]/70 ${
-                        !node.enabled ? "opacity-55" : ""
-                      }`}
-                    >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium text-[var(--hub-ink)]">
-                            {node.name}
-                          </span>
-                          <span className="rounded border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-1.5 py-0 font-mono text-[10px] uppercase text-[var(--hub-muted)]">
-                            {node.protocol}
-                          </span>
+        ) : (
+          <table className="w-full min-w-[49rem] border-separate border-spacing-0 text-left text-xs">
+            <thead className="sticky top-0 z-10 bg-[var(--mt-panel)] text-[11px] uppercase text-[var(--mt-muted)]">
+              <tr>
+                {tableColumns.map(([column, key]) => (
+                  <SortableTableHeader key={column} label={t(key)} column={column} sortBy={sortBy} sortDir={sortDir}
+                    onSort={handleToggleSort} className="border-b border-[var(--mt-border)] px-2 py-2 [&_button]:uppercase" />
+                ))}
+                <th className="border-b border-[var(--mt-border)] px-2 py-2 text-right font-medium">{actionsLabel}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {!loading && filteredNodes.length === 0 && <tr><td colSpan={6} className="py-5 text-[var(--mt-muted)]">
+                {t("pulse.adminSubs.noMatches", zh ? "没有符合条件的节点" : "No nodes match your filters")}
+              </td></tr>}
+              {filteredNodes.map((node) => {
+                const tier = getFraudTier(node.ippure?.fraud_score);
+                const isTestingNode = testingNodeIds.has(node.id);
+                const isTested = node.test_status !== "untested" || node.latency_ms !== 0;
+                const methodBadge = isTested ? formatTestMethod(node.test_method) : null;
+                const tone = !node.enabled ? "bg-zinc-400" : node.test_status === "ok" ? "bg-emerald-500"
+                  : node.test_status === "untested" || node.test_status === "unknown" ? "bg-amber-500" : "bg-rose-500";
+                return (
+                  <tr
+                    key={node.id}
+                    aria-selected={selectedNodeId === node.id}
+                    onClick={() => setSelectedNodeId(node.id)}
+                    onContextMenu={(event) => { setSelectedNodeId(node.id); openContextMenu(event, nodeActions(node)); }}
+                    className={`group cursor-default transition-colors [&>td]:border-b [&>td]:border-[var(--mt-border)] [&>td]:px-2 [&>td]:py-1.5 ${selectedNodeId === node.id ? "bg-[var(--mt-row-selected)]" : "hover:bg-[var(--mt-row-hover)]"}`}
+                  >
+                    <td className="relative">
+                      <span aria-hidden className={`absolute inset-y-1.5 left-0 w-[3px] rounded-sm ${tone}`} />
+                      <div className="max-w-[24rem] pl-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="min-w-0 truncate font-semibold" title={node.name}>{node.name}</span>
+                          <DesktopTag className="shrink-0 font-mono uppercase">{node.protocol}</DesktopTag>
+                          {!node.enabled && <DesktopTag>{t("pulse.common.disabledShort")}</DesktopTag>}
                         </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-[var(--hub-muted)]">
+                        <div className="mt-0.5 truncate font-mono text-[10.5px] text-[var(--mt-muted)]" title={`${node.host}:${node.port} · ${node.subscription_name}`}>
                           {node.host}:{node.port} · {node.subscription_name}
                         </div>
-                      </td>
-
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-sm leading-none">
-                            {countryCodeToFlagEmoji(node.country_code || "")}
-                          </span>
-                          <span className="text-[var(--hub-ink)]">
-                            {node.city || node.country_name || node.country_code || "--"}
-                          </span>
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap" title={node.lat || node.lng ? `${node.lat}, ${node.lng}` : undefined}>
+                      {countryCodeToFlagEmoji(node.country_code || "")} {node.city || node.country_name || node.country_code || "—"}
+                    </td>
+                    <td className="whitespace-nowrap font-mono tabular-nums">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span title={node.test_message || undefined}
+                          className={`inline-flex rounded border px-1.5 text-[11px] ${node.test_status === "unknown" ? "border-amber-500/30 text-amber-700 dark:text-amber-300" : getLatencyBadgeClass(node.latency_ms)}`}>
+                          {node.test_status === "unknown" ? t("pulse.common.unknownConnectivity")
+                            : node.latency_ms < 0 && node.test_status === "error" ? t("pulse.common.failed") : formatLatency(node.latency_ms)}
+                        </span>
+                        {methodBadge && <span title={methodBadge.title} className={`inline-flex rounded border px-1 text-[10px] font-sans ${methodBadge.badgeClass}`}>{methodBadge.label}</span>}
+                        {isTestingNode && <LoaderCircle aria-label={t("pulse.adminSubs.testingAria")} size={13} className="animate-spin text-blue-500" />}
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap font-mono tabular-nums">{node.download_mbps > 0 ? `${node.download_mbps.toFixed(1)} Mbps` : "—"}</td>
+                    <td>
+                      {!node.ippure ? (
+                        <span className="text-[11px] text-[var(--mt-muted)]">{t("pulse.common.untested")}</span>
+                      ) : node.ippure.error ? (
+                        <span className="flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400" title={node.ippure.error}>
+                          <Info size={13} className="shrink-0" />
+                          <span className="max-w-28 truncate">{node.ippure.error}</span>
+                        </span>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <button type="button" onClick={() => setInspectedNode(node)} className={`inline-flex gap-1 rounded border px-1.5 font-mono text-[11px] tabular-nums ${tier.badgeClass}`}>
+                            {node.ippure.fraud_score} {tier.shortLabel}
+                          </button>
+                          <DesktopTag tone={node.ippure.is_residential ? "green" : "neutral"}>{t(node.ippure.is_residential ? "pulse.purity.residentialShort" : "pulse.purity.datacenterShort")}</DesktopTag>
+                          <DesktopTag tone={node.ippure.is_broadcast ? "amber" : "neutral"}>{t(node.ippure.is_broadcast ? "pulse.purity.broadcastShort" : "pulse.purity.nativeShort")}</DesktopTag>
                         </div>
-                      </td>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap text-right">
+                      <div className="inline-flex items-center gap-0.5">
+                        <DesktopButton variant="ghost" size="xs" disabled={batchBusy} className={quickActionClass}
+                          title={latencyLabel} aria-label={latencyLabel}
+                          onClick={() => void handleStartSpeedtest({ nodeIds: [node.id], mode: latencyMode })}><Zap size={13} /></DesktopButton>
+                        <DesktopButton variant="ghost" size="xs" disabled={batchBusy} className={quickActionClass}
+                          title={t("pulse.adminSubs.testPurityTitle")} aria-label={t("pulse.adminSubs.testPurityTitle")}
+                          onClick={() => void checkNodePurity(node)}><ShieldCheck size={13} /></DesktopButton>
+                        <DesktopButton variant="ghost" size="xs" className="px-1.5!" title={actionsLabel} aria-label={`${node.name} · ${actionsLabel}`} aria-haspopup="menu"
+                          onClick={(event) => { setSelectedNodeId(node.id); openContextMenu(event, nodeActions(node)); }}><Ellipsis size={14} /></DesktopButton>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
 
-                      <td className="px-4 py-3 whitespace-nowrap font-mono tabular-nums">
-                        <div className="inline-flex flex-wrap items-center gap-1.5">
-                          <span
-                            title={node.test_message || undefined}
-                            className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-medium ${
-                              node.test_status === "unknown"
-                                ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-300"
-                                : getLatencyBadgeClass(node.latency_ms)
-                            }`}
-                          >
-                            {node.test_status === "unknown"
-                              ? t("pulse.common.unknownConnectivity")
-                              : node.latency_ms < 0 && node.test_status === "error"
-                                ? t("pulse.common.failed")
-                                : formatLatency(node.latency_ms)}
-                          </span>
-                          {methodBadge && (
-                            <span
-                              title={methodBadge.title}
-                              className={`inline-flex rounded border px-1.5 py-0.5 font-sans text-[10px] font-medium ${methodBadge.badgeClass}`}
-                            >
-                              {methodBadge.label}
-                            </span>
-                          )}
-                          {isTestingNode && (
-                            <LoaderCircle
-                              aria-label={t("pulse.adminSubs.testingAria")}
-                              className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400"
-                            />
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3 whitespace-nowrap font-mono tabular-nums text-[var(--hub-ink)]">
-                        {node.download_mbps > 0
-                          ? `${node.download_mbps.toFixed(1)} Mbps`
-                          : "--"}
-                      </td>
-
-                      <td className="px-4 py-3">
-                        {node.ippure ? (
-                          node.ippure.error ? (
-                            <span
-                              title={node.ippure.error}
-                              className="inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400"
-                            >
-                              <Info className="h-3.5 w-3.5 shrink-0" />
-                              <span className="max-w-[180px] truncate">
-                                {node.ippure.error}
-                              </span>
-                            </span>
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setInspectedNode(node)}
-                                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums ${tier.badgeClass}`}
-                              >
-                                <span>{node.ippure.fraud_score}</span>
-                                <span>{tier.shortLabel}</span>
-                              </button>
-                              <span className="rounded border border-[var(--hub-border)] px-1.5 py-0.5 text-[10px] text-[var(--hub-ink)]">
-                                {node.ippure.is_residential ? t("pulse.purity.residentialShort") : t("pulse.purity.datacenterShort")}
-                              </span>
-                              <span className="rounded border border-[var(--hub-border)] px-1.5 py-0.5 text-[10px] text-[var(--hub-muted)]">
-                                {node.ippure.is_broadcast ? t("pulse.purity.broadcastShort") : t("pulse.purity.nativeShort")}
-                              </span>
-                            </div>
-                          )
-                        ) : (
-                          <span className="text-[11px] text-[var(--hub-muted)]">
-                            {t("pulse.common.untested")}
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="px-4 py-3 whitespace-nowrap text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={busyNodeId === node.id}
-                            onClick={() => openNodeGeoModal(node)}
-                            title={t("pulse.adminSubs.editGeoTitle")}
-                            className="rounded p-1.5 text-[var(--hub-muted)] hover:bg-[var(--hub-canvas)] hover:text-[var(--hub-ink)] disabled:opacity-50"
-                          >
-                            <MapPin className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyNodeId === node.id || speedTesting}
-                            onClick={() => void handleStartSpeedtest({ nodeIds: [node.id] })}
-                            title={t("pulse.adminSubs.testNodeStreamTitle")}
-                            className="rounded p-1.5 text-[var(--hub-muted)] hover:bg-[var(--hub-canvas)] hover:text-blue-600 disabled:opacity-50"
-                          >
-                            <Zap
-                              className={`h-3.5 w-3.5 ${
-                                isTestingNode ? "animate-pulse text-blue-600" : ""
-                              }`}
-                            />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyNodeId === node.id}
-                            onClick={async () => {
-                              setBusyNodeId(node.id);
-                              try {
-                                await testSubscriptionPurity({ node_ids: [node.id] });
-                                await loadAll();
-                                toast.success(t("pulse.adminSubs.nodePurityDone"));
-                              } catch (err) {
-                                toast.error(
-                                  err instanceof Error
-                                    ? err.message
-                                    : t("pulse.adminSubs.purityBatchFailed"),
-                                );
-                              } finally {
-                                setBusyNodeId(null);
-                              }
-                            }}
-                            title={t("pulse.adminSubs.testPurityTitle")}
-                            className="rounded p-1.5 text-[var(--hub-muted)] hover:bg-[var(--hub-canvas)] hover:text-emerald-600 disabled:opacity-50"
-                          >
-                            <ShieldCheck className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyNodeId === node.id}
-                            onClick={async () => {
-                              setBusyNodeId(node.id);
-                              try {
-                                await patchSubscriptionNode(node.id, {
-                                  enabled: !node.enabled,
-                                });
-                                await loadAll();
-                              } catch (err) {
-                                toast.error(
-                                  err instanceof Error ? err.message : t("pulse.common.updateFailed"),
-                                );
-                              } finally {
-                                setBusyNodeId(null);
-                              }
-                            }}
-                            title={node.enabled ? t("pulse.adminSubs.disableNodeTitle") : t("pulse.adminSubs.enableNodeTitle")}
-                            className={`rounded px-2 py-1 text-[11px] font-medium ${
-                              node.enabled
-                                ? "text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/60"
-                                : "text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                            }`}
-                          >
-                            {node.enabled ? t("pulse.common.enable") : t("pulse.common.disabledShort")}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </HubCard>
-      )}
+      <DesktopFooterStatus
+        left={
+          <>
+            <span className="shrink-0 font-mono tabular-nums">{t("pulse.subscriptions.showingCount", { shown: filteredNodes.length, total: nodes.length })}</span>
+            {speedProgress && <span aria-live="polite" className="flex min-w-0 items-center gap-1.5">
+              <LoaderCircle size={12} className="shrink-0 animate-spin text-blue-500" />
+              <span className="truncate font-mono tabular-nums" title={speedProgress.modeLabel}>
+                {t("pulse.adminSubs.progressTesting", { completed: speedProgress.completed, total: speedProgress.total })}
+                <span className="hidden lg:inline"> {t("pulse.adminSubs.progressOk", { count: speedProgress.ok })} {t("pulse.adminSubs.progressFailed", { count: speedProgress.failed })}</span>
+                {!!speedProgress.unknown && <span className="hidden xl:inline"> {t("pulse.adminSubs.progressUnknown", { count: speedProgress.unknown })}</span>}
+              </span>
+              <progress className="hidden h-1 w-20 accent-blue-500 xl:block" max={speedProgress.total} value={speedProgress.completed} aria-label={speedProgress.modeLabel} />
+            </span>}
+          </>
+        }
+        right={capabilities && (
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap"
+            title={capabilities.has_proxy_core ? `${t("pulse.adminSubs.proxyCoreReady")}${capabilities.proxy_cores?.join(", ") || t("pulse.adminSubs.installed")}` : t("pulse.adminSubs.proxyCoreMissing")}>
+            <span aria-hidden className={`size-1.5 rounded-full ${capabilities.has_proxy_core ? "bg-emerald-500" : "bg-amber-500"}`} />
+            {capabilities.has_proxy_core
+              ? `${capabilities.proxy_cores?.join(", ") || "mihomo"} · ${t("pulse.adminSubs.coreReady", zh ? "就绪" : "Ready")}`
+              : t("pulse.adminSubs.coreMissing", zh ? "缺少代理核心" : "Proxy core missing")}
+          </span>
+        )}
+      />
+      <DesktopContextMenu menu={menu} onClose={closeContextMenu} />
 
       {/* IPPure Detail Popover Modal */}
       {inspectedNode && inspectedNode.ippure && (

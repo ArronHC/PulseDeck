@@ -1,3 +1,4 @@
+import type { NodeDialogProps } from "./types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Badge,
@@ -120,13 +121,14 @@ function parseCalibrationValue(value: string, signed: boolean) {
 export default function TrafficButton({
   node,
   defaultTimezone = "",
+  open,
+  setOpen,
 }: {
   node: NodeDetail;
   defaultTimezone?: string;
-}) {
+} & NodeDialogProps) {
   const { t, i18n } = useTranslation();
   const { refresh } = useNodeDetails();
-  const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -497,11 +499,12 @@ export default function TrafficButton({
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger>
         <IconButton
+          size="1"
           variant="ghost"
           title={t("admin.trafficLedger.title")}
           aria-label={t("admin.trafficLedger.title")}
         >
-          <ArrowUpDown size={18} />
+          <ArrowUpDown size={14} />
         </IconButton>
       </Dialog.Trigger>
       <Dialog.Content style={{ maxWidth: 680, maxHeight: "85vh", overflowY: "auto" }}>

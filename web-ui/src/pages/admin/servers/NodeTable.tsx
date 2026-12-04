@@ -1,176 +1,228 @@
-import React, { useCallback, useMemo, useState } from "react";
-import type { NodeDetail } from "@/contexts/NodeDetailsContext";
-import { Checkbox } from "@radix-ui/themes";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { DndContext, closestCenter, useSensor, useSensors, TouchSensor, MouseSensor, KeyboardSensor } from "@dnd-kit/core";
-import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  MouseSensor,
+  TouchSensor,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { toast } from "sonner";
-import { Table, TableBody, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { AnimatePresence } from "motion/react";
+import { DesktopFilterPills, DesktopFooterStatus, DesktopGroupHeader } from "@/components/desktop/DesktopPrimitives";
+import { DesktopContextMenu, useDesktopContextMenu } from "@/components/desktop/DesktopContextMenu";
+import { useLiveData } from "@/contexts/LiveDataContext";
+import { useNodeDetails, type NodeDetail } from "@/contexts/NodeDetailsContext";
+import type { SettingsResponse } from "@/lib/api";
 import { reorderClients } from "./api";
 import useIsSnapshotBackend from "./useIsSnapshotBackend";
 import SortableRow from "./SortableRow";
+import type { ServerView } from "./types";
 
-const NodeTable = ({
-  nodes,
-  selectedNodes,
-  setSelectedNodes,
-  settings,
-}: {
+const groupName = (node: NodeDetail) => node.group?.trim() ?? "";
+const groupKey = (name: string) => `group:${name}`;
+const groupCollision: CollisionDetection = (args) =>
+  closestCenter({
+    ...args,
+    droppableContainers: args.droppableContainers.filter(
+      (container) => container.data.current?.group === args.active.data.current?.group,
+    ),
+  });
+
+export default function NodeTable({ nodes, searchTerm, view, settings }: {
   nodes: NodeDetail[];
-  selectedNodes: string[];
-  setSelectedNodes: React.Dispatch<React.SetStateAction<string[]>>;
-  settings: any;
-}) => {
-  const { t } = useTranslation();
-  const sensors = useSensors(
-    useSensor(MouseSensor, {
-      // 需要按住 10px 距离才开始拖拽，避免与点击冲突
-      activationConstraint: {
-        distance: 10,
-      },
-    }),
-    useSensor(TouchSensor, {
-      // 移动端需要按住 5px 距离才开始拖拽，并且延迟 200ms，避免与滚动冲突
-      activationConstraint: {
-        delay: 200,
-        tolerance: 5,
-      },
-    }),
-    useSensor(KeyboardSensor, {})
-  );
-  // 添加 localNodes 状态，实现即时 UI 更新
-  const [localNodes, setLocalNodes] = useState<NodeDetail[]>(nodes);
-  const [isDragging, setIsDragging] = useState(false);
+  searchTerm: string;
+  view: ServerView;
+  settings: SettingsResponse;
+}) {
+  const { t, i18n } = useTranslation();
+  const zh = i18n.language.startsWith("zh");
+  const { refresh } = useNodeDetails();
+  const { live_data } = useLiveData();
+  const { menu, openContextMenu, closeContextMenu } = useDesktopContextMenu();
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [activeGroup, setActiveGroup] = useState("all");
+  const [dragOrder, setDragOrder] = useState<string[] | null>(null);
+  const [savedOrder, setSavedOrder] = useState<Record<string, number> | null>(null);
+  const [saving, setSaving] = useState(false);
   const isSnapshotBackend = useIsSnapshotBackend();
-  // 拖拽过程中忽略后台 5 秒轮询写回，避免排序顺序被半途覆盖
-  React.useEffect(() => {
-    if (!isDragging) {
-      setLocalNodes(nodes);
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  if (savedOrder && nodes.every((node) => savedOrder[node.uuid] === undefined || savedOrder[node.uuid] === node.weight)) {
+    setSavedOrder(null);
+  }
+  const ordered = useMemo(() => {
+    const ranks = dragOrder ? new Map(dragOrder.map((id, index) => [id, index])) : null;
+    return [...nodes].sort((left, right) => {
+      if (ranks) {
+        return (ranks.get(left.uuid) ?? ranks.size) - (ranks.get(right.uuid) ?? ranks.size) || left.weight - right.weight;
+      }
+      return (savedOrder?.[left.uuid] ?? left.weight) - (savedOrder?.[right.uuid] ?? right.weight);
+    });
+  }, [nodes, dragOrder, savedOrder]);
+  const allGroups = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const node of ordered) {
+      const name = groupName(node);
+      counts.set(name, (counts.get(name) ?? 0) + 1);
     }
-  }, [nodes, isDragging]);
-  const handleDragStart = () => {
-    setIsDragging(true);
-    if ("vibrate" in navigator) {
-      navigator.vibrate(50);
+    return counts;
+  }, [ordered]);
+  const currentGroup = [...allGroups.keys()].some((name) => groupKey(name) === activeGroup) ? activeGroup : "all";
+  const visibleGroups = useMemo(() => {
+    const groups = new Map<string, NodeDetail[]>();
+    const query = searchTerm.toLowerCase().trim();
+    for (const node of ordered) {
+      const name = groupName(node);
+      if (currentGroup !== "all" && currentGroup !== groupKey(name)) continue;
+      const searchable = [node.name, node.ipv4, node.ipv6, node.version, node.os, node.region, node.group, node.remark, node.tags];
+      if (query && !searchable.some((value) => String(value ?? "").toLowerCase().includes(query))) continue;
+      const members = groups.get(name);
+      if (members) members.push(node);
+      else groups.set(name, [node]);
     }
-  };
+    return groups;
+  }, [currentGroup, ordered, searchTerm]);
+  const visibleNodes = [...visibleGroups.values()].flat();
+  const selectableNodes = [...visibleGroups].flatMap(([name, members]) => collapsed.has(name) ? [] : members);
+  const selectedCount = nodes.filter((node) => selected.has(node.uuid)).length;
+  const onlineIds = useMemo(() => new Set(live_data?.data?.online ?? []), [live_data?.data?.online]);
 
-  const handleDragEnd = async (event: any) => {
-    setIsDragging(false);
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
+  const selectNode = useCallback((id: string, mode: "toggle" | "replace" | "ensure") => {
+    setSelected((previous) => {
+      if (mode === "replace") return new Set([id]);
+      const next = new Set(previous);
+      if (mode === "toggle" && next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
 
-    const oldIndex = localNodes.findIndex((node) => node.uuid === active.id);
-    const newIndex = localNodes.findIndex((node) => node.uuid === over.id);
-    const reorderedNodes = Array.from(localNodes);
-    const [reorderedItem] = reorderedNodes.splice(oldIndex, 1);
-    reorderedNodes.splice(newIndex, 0, reorderedItem);
+  const reorder = async ({ active, over }: DragEndEvent) => {
+    setDragOrder(null);
+    if (!over || active.id === over.id || saving) return;
+    const group = active.data.current?.group;
+    const members = visibleGroups.get(group);
+    if (!members) return;
+    const from = members.findIndex((node) => node.uuid === active.id);
+    const to = members.findIndex((node) => node.uuid === over.id);
+    if (from < 0 || to < 0) return;
 
-    // 立即更新 UI
-    setLocalNodes(reorderedNodes);
-
-    if ("vibrate" in navigator) {
-      navigator.vibrate([30, 10, 30]);
-    }
-
+    const memberIds = new Set(members.map((node) => node.uuid));
+    const updated = arrayMove(members, from, to);
+    let nextIndex = 0;
+    const weights = Object.fromEntries(ordered.map((node, index) => [
+      memberIds.has(node.uuid) ? updated[nextIndex++].uuid : node.uuid,
+      index,
+    ]));
+    setSaving(true);
+    setSavedOrder(weights);
     try {
-      const orderData = reorderedNodes.reduce((acc, node, index) => {
-        acc[node.uuid] = index;
-        return acc;
-      }, {} as Record<string, number>);
-
-      await reorderClients(orderData);
-      // 不再调用 refresh，以免覆盖本地排序
+      await reorderClients(weights);
     } catch {
+      setSavedOrder(null);
       toast.error(t("admin.nodeTable.errorRefreshNodeList"));
+    } finally {
+      refresh();
+      setSaving(false);
     }
   };
 
-  const selectedSet = useMemo(() => new Set(selectedNodes), [selectedNodes]);
-  const sortableItems = useMemo(
-    () => localNodes.map((node) => node.uuid),
-    [localNodes],
-  );
-
-  // 更新全选逻辑，使用 localNodes
-  const handleSelectAll = useCallback(
-    (checked: boolean) => {
-      setSelectedNodes(checked ? localNodes.map((node) => node.uuid) : []);
-    },
-    [localNodes, setSelectedNodes],
-  );
-
-  const handleSelectNode = useCallback(
-    (uuid: string, checked: boolean) => {
-      setSelectedNodes((prev) =>
-        checked
-          ? prev.includes(uuid)
-            ? prev
-            : [...prev, uuid]
-          : prev.filter((id) => id !== uuid),
-      );
-    },
-    [setSelectedNodes],
-  );
   return (
-    <div
-      className={`rounded-md overflow-hidden ${
-        isDragging ? "select-none" : ""
-      }`}
-    >
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
-      >
-        <Table>
-          <TableHeader style={{ backgroundColor: "var(--accent-4)" }}>
-            <TableRow>
-              <TableHead></TableHead>
-              <TableHead>
-                <Checkbox
-                  checked={
-                    selectedNodes.length === localNodes.length &&
-                    localNodes.length > 0
-                  }
-                  onCheckedChange={handleSelectAll}
-                />
-              </TableHead>
-              <TableHead>{t("admin.nodeTable.name")}</TableHead>
-              <TableHead>{t("admin.nodeDetail.ipAddress")}</TableHead>
-              <TableHead>{t("admin.nodeDetail.clientVersion")}</TableHead>
-              <TableHead>{t("common.group")}</TableHead>
-              <TableHead>{t("admin.nodeEdit.remark")}</TableHead>
-              <TableHead>{t("admin.nodeTable.billing")}</TableHead>
-              <TableHead></TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <SortableContext
-              items={sortableItems}
-              strategy={verticalListSortingStrategy}
-            >
-              {/* content 层：增删行用 AnimatePresence，选中/拖拽重排由 dnd-kit 与 motion 同步 */}
-              <AnimatePresence initial={false}>
-              {localNodes.map((node) => (
-                <SortableRow
-                  key={node.uuid}
-                  node={node}
-                  isSelected={selectedSet.has(node.uuid)}
-                  handleSelectNode={handleSelectNode}
-                  settings={settings}
-                  isSnapshotBackend={isSnapshotBackend}
-                />
-              ))}
-              </AnimatePresence>
-            </SortableContext>
-          </TableBody>
-        </Table>
-      </DndContext>
-    </div>
+    <>
+      <DesktopFilterPills
+        className="shrink-0"
+        activeKey={currentGroup}
+        items={[
+          { key: "all", label: t("common.all"), count: nodes.length },
+          ...[...allGroups].map(([name, count]) => ({
+            key: groupKey(name), label: name || t("pulse.common.defaultGroup"), count,
+          })),
+        ]}
+        onChange={setActiveGroup}
+        right={selectableNodes.length > 0 && (
+          <label className="flex items-center gap-1.5 whitespace-nowrap text-xs text-[var(--mt-muted)]">
+            <input
+              type="checkbox"
+              className="size-3.5 accent-[var(--mt-accent)]"
+              checked={selectableNodes.every((node) => selected.has(node.uuid))}
+              onChange={({ target: { checked } }) => setSelected((previous) => {
+                const next = new Set(previous);
+                for (const node of selectableNodes) {
+                  if (checked) next.add(node.uuid);
+                  else next.delete(node.uuid);
+                }
+                return next;
+              })}
+            />
+            {t("common.selectAll", zh ? "全选" : "Select all")}
+          </label>
+        )}
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
+        <DndContext
+          sensors={sensors}
+          collisionDetection={groupCollision}
+          onDragStart={() => setDragOrder(ordered.map((node) => node.uuid))}
+          onDragCancel={() => setDragOrder(null)}
+          onDragEnd={(event) => void reorder(event)}
+        >
+          {[...visibleGroups].map(([name, members]) => (
+            <section key={name} className="mb-2">
+              <DesktopGroupHeader
+                title={name || t("pulse.common.defaultGroup")}
+                count={members.length}
+                collapsed={collapsed.has(name)}
+                onToggle={() => setCollapsed((previous) => {
+                  const next = new Set(previous);
+                  if (next.has(name)) next.delete(name);
+                  else next.add(name);
+                  return next;
+                })}
+              />
+              {!collapsed.has(name) && (
+                <SortableContext items={members.map((node) => node.uuid)} strategy={verticalListSortingStrategy}>
+                  <div className="space-y-1">
+                    {members.map((node) => {
+                      const online = onlineIds.has(node.uuid);
+                      return (
+                        <SortableRow
+                          key={node.uuid}
+                          node={node}
+                          status={online ? "online" : live_data ? "offline" : "pending"}
+                          live={online ? live_data?.data?.data[node.uuid] : undefined}
+                          view={view}
+                          selected={selected.has(node.uuid)}
+                          onSelect={selectNode}
+                          onContextMenu={openContextMenu}
+                          settings={settings}
+                          isSnapshotBackend={isSnapshotBackend}
+                          canReorder={!saving && members.length > 1}
+                        />
+                      );
+                    })}
+                  </div>
+                </SortableContext>
+              )}
+            </section>
+          ))}
+        </DndContext>
+        {visibleNodes.length === 0 && <p className="py-6 text-xs text-[var(--mt-muted)]">{t("nodes.empty")}</p>}
+      </div>
+      <DesktopFooterStatus
+        left={t("nodeCard.totalNodes", { total: nodes.length, online: nodes.filter((node) => onlineIds.has(node.uuid)).length })}
+        right={selectedCount > 0 ? t("admin.nodeTable.selectedCount", { count: selectedCount, defaultValue: zh ? "已选择 {{count}} 项" : "{{count}} selected" }) : undefined}
+      />
+      <DesktopContextMenu menu={menu} onClose={closeContextMenu} />
+    </>
   );
-};
-
-export default NodeTable;
+}

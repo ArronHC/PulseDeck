@@ -168,11 +168,10 @@ export function SettingCard({
       justify="between"
       align="center"
       wrap="wrap"
-      style={{ borderColor: "var(--gray-a5)" }}
       className={
         bordless
           ? "km-setting-card border-0"
-          : "km-setting-card border-1 rounded-md p-km-block bg-transparent min-h-8 " + className
+          : "km-setting-card min-h-8 rounded-[9px] border border-[var(--mt-border)] bg-[var(--mt-card)] px-4 py-3 transition-colors " + className
       }
     >
       <Flex
@@ -186,14 +185,14 @@ export function SettingCard({
         <Flex
           direction="column"
           gap="1"
-          className="min-h-10"
+          className="min-h-8 pr-4"
           justify={"center"}
         >
-          <label className="text-base font-medium" style={{ fontWeight: 600 }}>
+          <label className="text-[13.5px] font-semibold text-[var(--mt-ink)]">
             {title}
           </label>
           {description && (
-            <label className="text-sm text-muted-foreground">
+            <label className="text-[12px] leading-relaxed text-[var(--mt-muted)]">
               {description}
             </label>
           )}

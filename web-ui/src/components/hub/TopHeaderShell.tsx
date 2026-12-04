@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import {
   Activity,
   Globe,
+  Languages,
   LayoutGrid,
   LogIn,
   Moon,
@@ -22,7 +23,6 @@ import type { HealthStatus } from "@/types/hub";
 import { HealthPill } from "./HubUi";
 import { PulseLogoMark } from "./PulseLogoMark";
 import { CommandSearchDialog } from "./CommandSearchDialog";
-import LanguageSwitch from "@/components/Language";
 
 interface NavTab {
   key: string;
@@ -71,7 +71,8 @@ const NAV_TABS: NavTab[] = [
 ];
 
 const TopHeaderInner: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isZh = i18n.language.toLowerCase().startsWith("zh");
   const { publicInfo } = usePublicInfo();
   const { account } = useAccount();
   const { appearance, setAppearance } = useContext(ThemeContext);
@@ -114,131 +115,96 @@ const TopHeaderInner: React.FC = () => {
 
   return (
     <>
-      <header className="sticky top-0 z-30 w-full bg-[var(--hub-surface)]/95 backdrop-blur-md">
-        {/* Tier 1: Brand + Global Health Pill (left), Search + Theme + Auth (right) */}
-        <div className="border-b border-[var(--hub-border)]">
-          <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-            <div className="flex min-w-0 items-center gap-3">
-              <Link
-                to="/"
-                className="flex min-w-0 items-center gap-2.5 text-[var(--hub-ink)] no-underline"
-              >
-                <PulseLogoMark className="h-7 w-7 shrink-0" />
-                <span className="truncate text-[15px] font-semibold tracking-tight">
-                  {siteName}
-                </span>
-              </Link>
+      <header className="z-30 flex h-10 w-full shrink-0 items-center justify-between gap-2 bg-[var(--mt-shell)] px-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <Link
+            to="/"
+            className="flex shrink-0 items-center gap-2 rounded-[6px] px-1.5 py-1 text-[var(--mt-ink)] no-underline hover:bg-[var(--mt-row-hover)]"
+          >
+            <PulseLogoMark className="h-5 w-5 shrink-0" />
+            <span className="truncate text-[13.5px] font-semibold tracking-tight">
+              {siteName}
+            </span>
+          </Link>
 
-              <div className="hidden sm:flex items-center">
-                <span className="mx-1 text-[var(--hub-border)]">/</span>
-                <HealthPill
-                  status={healthStatus}
-                  alerts={activeAlerts}
-                  onClick={() => navigate("/uptime")}
-                />
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSearchOpen(true)}
-                className="flex h-8 items-center gap-2 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2.5 text-xs text-[var(--hub-muted)] transition-colors hover:border-zinc-300 hover:text-[var(--hub-ink)] dark:hover:border-zinc-700"
-                title={t("pulse.nav.searchShortcut")}
-              >
-                <Search className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">{t("pulse.nav.searchPlaceholder")}</span>
-                <kbd className="hidden sm:inline-flex items-center rounded border border-[var(--hub-border)] bg-[var(--hub-surface)] px-1.5 py-0.5 font-mono text-[10px] leading-none">
-                  ⌘K
-                </kbd>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setAppearance(isDark ? "light" : "dark")}
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] text-[var(--hub-muted)] transition-colors hover:bg-[var(--hub-canvas)] hover:text-[var(--hub-ink)]"
-                title={isDark ? t("pulse.nav.switchToLight") : t("pulse.nav.switchToDark")}
-                aria-label={t("pulse.nav.toggleTheme")}
-              >
-                {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              </button>
-
-              <div className="hidden sm:flex items-center">
-                <LanguageSwitch />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (account?.logged_in) {
-                    navigate("/admin/overview");
-                  } else {
-                    navigate(loginRedirect);
-                  }
-                }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-2.5 text-xs font-medium text-[var(--hub-ink)] transition-colors hover:bg-[var(--hub-canvas)]"
-              >
-                {account?.logged_in ? (
-                  <>
-                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-zinc-900 text-[10px] font-semibold text-white dark:bg-zinc-100 dark:text-zinc-900">
-                      {(account.username || "A").slice(0, 1).toUpperCase()}
-                    </span>
-                    <span className="hidden sm:inline max-w-[96px] truncate">
-                      {account.username || t("pulse.nav.console")}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <LogIn className="h-3.5 w-3.5 text-[var(--hub-muted)]" />
-                    <span>{t("pulse.nav.login")}</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
+          <nav
+            aria-label={t("pulse.nav.mainNavLabel")}
+            className="hub-no-scrollbar flex items-center gap-0.5 overflow-x-auto"
+          >
+            {NAV_TABS.filter(
+              (tab) => tab.key !== "admin" || Boolean(account?.logged_in),
+            ).map((tab) => {
+              const active = tab.match(location.pathname);
+              const Icon = tab.icon;
+              return (
+                <Link
+                  key={tab.key}
+                  to={tab.to}
+                  className={`flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 text-[12.5px] font-medium no-underline transition-colors ${
+                    active
+                      ? "bg-[var(--mt-sidebar-active)] text-[var(--mt-ink)]"
+                      : "text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{t(tab.labelKey)}</span>
+                </Link>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Tier 2: Horizontal Underline Tabs (Laravel Cloud Pattern, NO Left Sidebar) */}
-        <div className="border-b border-[var(--hub-border)]">
-          <div className="mx-auto flex h-11 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-            <nav
-              aria-label={t("pulse.nav.mainNavLabel")}
-              className="hub-no-scrollbar flex h-full items-center gap-5 overflow-x-auto"
-            >
-              {NAV_TABS.filter(
-                (tab) => tab.key !== "admin" || Boolean(account?.logged_in),
-              ).map((tab) => {
-                const active = tab.match(location.pathname);
-                const Icon = tab.icon;
-                return (
-                  <Link
-                    key={tab.key}
-                    to={tab.to}
-                    className={`relative flex h-full shrink-0 items-center gap-1.5 text-[13px] font-medium no-underline transition-colors ${
-                      active
-                        ? "text-[var(--hub-ink)]"
-                        : "text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{t(tab.labelKey)}</span>
-                    {active && (
-                      <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[var(--hub-ink)]" />
-                    )}
-                  </Link>
-                );
-              })}
-            </nav>
-
-            <div className="sm:hidden shrink-0">
-              <HealthPill
-                compact
-                status={healthStatus}
-                alerts={activeAlerts}
-                onClick={() => navigate("/uptime")}
-              />
-            </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <div className="hidden md:flex items-center mr-1">
+            <HealthPill
+              compact
+              status={healthStatus}
+              alerts={activeAlerts}
+              onClick={() => navigate("/uptime")}
+            />
           </div>
+
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--mt-border)] bg-[var(--mt-panel)] px-2 text-[11.5px] text-[var(--mt-muted)] transition-colors hover:border-[var(--mt-border-strong)] hover:text-[var(--mt-ink)]"
+            title={t("pulse.nav.searchShortcut")}
+          >
+            <Search className="h-3.5 w-3.5" />
+            <kbd className="hidden sm:inline font-mono text-[10px] text-[var(--mt-subtle)]">
+              Ctrl+K
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void i18n.changeLanguage(isZh ? "en" : "zh-CN")}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
+            title={isZh ? "Switch to English" : "切换为简体中文"}
+          >
+            <Languages className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAppearance(isDark ? "light" : "dark")}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
+            title={isDark ? t("pulse.nav.switchToLight") : t("pulse.nav.switchToDark")}
+            aria-label={t("pulse.nav.toggleTheme")}
+          >
+            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
+
+          {!account?.logged_in && (
+            <button
+              type="button"
+              onClick={() => navigate(loginRedirect)}
+              className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--mt-border)] bg-[var(--mt-panel)] px-2 text-[12px] font-medium text-[var(--mt-ink)] transition-colors hover:bg-[var(--mt-row-hover)]"
+            >
+              <LogIn className="h-3.5 w-3.5 text-[var(--mt-muted)]" />
+              <span>{t("pulse.nav.login")}</span>
+            </button>
+          )}
         </div>
       </header>
 

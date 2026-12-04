@@ -1,3 +1,4 @@
+import type { NodeDialogProps } from "./types";
 import React from "react";
 import { useNodeDetails, type NodeDetail } from "@/contexts/NodeDetailsContext";
 import { Flex, Button, Dialog, IconButton } from "@radix-ui/themes";
@@ -6,10 +7,9 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { removeClient } from "./api";
 
-export default function DeleteButton({ node }: { node: NodeDetail }) {
+export default function DeleteButton({ node, open, setOpen }: { node: NodeDetail } & NodeDialogProps) {
   const { t } = useTranslation();
   const { refresh } = useNodeDetails();
-  const [open, setOpen] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
   const handleDelete = async () => {
     try {
@@ -29,8 +29,8 @@ export default function DeleteButton({ node }: { node: NodeDetail }) {
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger>
-        <IconButton variant="ghost" color="red" title={t("common.delete")}>
-          <Trash2Icon size="18" />
+        <IconButton size="1" variant="ghost" color="red" title={t("common.delete")} aria-label={t("common.delete")}>
+          <Trash2Icon size="14" />
         </IconButton>
       </Dialog.Trigger>
       <Dialog.Content>

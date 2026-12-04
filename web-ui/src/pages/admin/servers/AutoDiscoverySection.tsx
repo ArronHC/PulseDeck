@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { LoadingSwap } from "@/components/motion";
 import Loading from "@/components/loading";
+import type { SettingsResponse } from "@/lib/api";
 import type { Platform } from "./types";
 import { buildInstallCommand, copyText } from "./installCommand";
 import useIsSnapshotBackend from "./useIsSnapshotBackend";
@@ -16,7 +17,7 @@ const AutoDiscoverySection = ({
   settings,
   loading,
 }: {
-  settings: any;
+  settings: SettingsResponse;
   loading?: boolean;
 }) => {
   const { t } = useTranslation();
@@ -56,7 +57,7 @@ const AutoDiscoverySection = ({
   function renderAutoDiscoveryBody() {
   if (!enabled) {
     return (
-      <Callout.Root color="blue" mt="5" size="1">
+      <Callout.Root color="blue" size="1">
         <Callout.Icon>
           <Radar size={16} />
         </Callout.Icon>
@@ -87,7 +88,7 @@ const AutoDiscoverySection = ({
   }
 
   return (
-    <Flex direction="column" gap="4" mt="5">
+    <Flex direction="column" gap="3">
       <Flex direction="column" gap="1">
         <Flex gap="2" align="center">
           <Radar size={16} />

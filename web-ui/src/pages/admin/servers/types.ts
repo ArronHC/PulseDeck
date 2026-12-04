@@ -36,3 +36,10 @@ export const DEFAULT_INSTALL_OPTIONS: InstallOptions = {
   monthRotate: "",
   installVersion: "",
 };
+
+export type ServerView = "simple" | "detailed";
+
+export interface NodeDialogProps {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}

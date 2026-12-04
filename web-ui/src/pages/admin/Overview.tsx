@@ -30,6 +30,12 @@ import { api } from "@/lib/http";
 import type { AdminOnboardingState, OverviewData } from "@/types/hub";
 import { formatBytes, formatSpeed } from "@/utils/unitHelper";
 import { PULSE_ONBOARDING_EVENT } from "@/components/admin/PulseAdminShell";
+import {
+  DesktopAccentRow,
+  DesktopButton,
+  DesktopTag,
+} from "@/components/desktop/DesktopPrimitives";
+import { countryCodeToFlagEmoji } from "@/utils/regionCode";
 import { toast } from "sonner";
 
 interface DatabaseSizePayload {
@@ -94,7 +100,8 @@ const WALKTHROUGH_STEP_DEFS = [
 ];
 
 export default function AdminOverviewPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isZh = i18n.language.toLowerCase().startsWith("zh");
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -103,11 +110,9 @@ export default function AdminOverviewPage() {
   const [dbSize, setDbSize] = useState<DatabaseSizePayload | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Walkthrough modal state
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideStep, setGuideStep] = useState(0);
   const [savingGuide, setSavingGuide] = useState(false);
-  const [autoOpenedOnce, setAutoOpenedOnce] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -115,9 +120,7 @@ export default function AdminOverviewPage() {
       const [obRes, ovRes, dbRes] = await Promise.all([
         fetchAdminOnboarding().catch(() => null),
         fetchOverview(24).catch(() => null),
-        api
-          .getData<DatabaseSizePayload>("/api/admin/database/size")
-          .catch(() => null),
+        api.getData<DatabaseSizePayload>("/api/admin/database/size").catch(() => null),
       ]);
       if (obRes) {
         setOnboarding(obRes);
@@ -136,16 +139,6 @@ export default function AdminOverviewPage() {
     void loadData();
   }, [loadData]);
 
-  // Auto-open walkthrough once on first visit when not completed and not dismissed
-  useEffect(() => {
-    if (!onboarding || autoOpenedOnce) return;
-    setAutoOpenedOnce(true);
-    if (!onboarding.completed && !onboarding.dismissed) {
-      setGuideOpen(true);
-    }
-  }, [onboarding, autoOpenedOnce]);
-
-  // Open walkthrough if URL contains ?guide=1
   useEffect(() => {
     if (searchParams.get("guide") === "1") {
       setGuideOpen(true);
@@ -155,7 +148,6 @@ export default function AdminOverviewPage() {
     }
   }, [searchParams, setSearchParams]);
 
-  // Listen to header "新手引导" button event
   useEffect(() => {
     const handler = () => {
       setGuideStep(0);
@@ -166,7 +158,7 @@ export default function AdminOverviewPage() {
   }, []);
 
   const persistOnboarding = async (
-    payload: Parameters<typeof updateAdminOnboarding>[0],
+    payload: { completed?: boolean; dismissed?: boolean; current_step?: number; reset?: boolean },
     silent = false,
   ) => {
     setSavingGuide(true);
@@ -176,7 +168,7 @@ export default function AdminOverviewPage() {
       return updated;
     } catch (err) {
       if (!silent) {
-        toast.error(err instanceof Error ? err.message : t("pulse.adminOverview.guideUpdateFailed"));
+        toast.error(err instanceof Error ? err.message : t("pulse.common.saveFailed"));
       }
       return null;
     } finally {
@@ -184,25 +176,23 @@ export default function AdminOverviewPage() {
     }
   };
 
-  const handleStepChange = (nextIdx: number) => {
-    const clamped = Math.max(0, Math.min(WALKTHROUGH_STEP_DEFS.length - 1, nextIdx));
-    setGuideStep(clamped);
-    void persistOnboarding({ current_step: clamped }, true);
+  const handleStepChange = (nextStep: number) => {
+    const bounded = Math.max(0, Math.min(WALKTHROUGH_STEP_DEFS.length - 1, nextStep));
+    setGuideStep(bounded);
+    void persistOnboarding({ current_step: bounded }, true);
   };
 
   const handleCompleteGuide = async () => {
-    const updated = await persistOnboarding({ completed: true, dismissed: false });
+    const updated = await persistOnboarding({ completed: true, dismissed: true });
     if (updated) {
-      toast.success(t("pulse.adminOverview.guideCompleted"));
       setGuideOpen(false);
+      toast.success(t("pulse.adminOverview.guideCompleted"));
     }
   };
 
   const handleDismissGuide = async () => {
     const updated = await persistOnboarding({ dismissed: true });
-    if (updated) {
-      setGuideOpen(false);
-    }
+    if (updated) setGuideOpen(false);
   };
 
   const checklistItems = useMemo(() => {
@@ -260,7 +250,7 @@ export default function AdminOverviewPage() {
 
   const completedChecklistCount = checklistItems.filter((item) => item.done).length;
   const showChecklist =
-    onboarding && !onboarding.completed && !onboarding.dismissed;
+    onboarding && !onboarding.completed && !onboarding.dismissed && completedChecklistCount < checklistItems.length;
 
   const probes = overview?.probes;
   const uptime = overview?.uptime;
@@ -271,139 +261,118 @@ export default function AdminOverviewPage() {
   const WalkthroughIcon = activeWalkthrough.icon;
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--hub-ink)]">
+    <div className="space-y-4">
+      {/* Motty Compact Workspace Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--mt-border)] pb-3">
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-[16px] font-semibold tracking-tight text-[var(--mt-ink)]">
             {t("pulse.adminOverview.title")}
           </h1>
-          <p className="mt-0.5 text-xs text-[var(--hub-muted)]">
-            {t("pulse.adminOverview.subtitle")}
-          </p>
+          <DesktopTag
+            tone={
+              overview?.health_status === "outage"
+                ? "rose"
+                : overview?.health_status === "degraded"
+                  ? "amber"
+                  : "green"
+            }
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-current" />
+            {overview?.health_status === "outage"
+              ? t("pulse.health.outage")
+              : overview?.health_status === "degraded"
+                ? t("pulse.health.degraded")
+                : t("pulse.health.operational")}
+          </DesktopTag>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setGuideStep(0);
-              setGuideOpen(true);
-            }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-3 text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--hub-canvas)]"
-          >
-            <Compass className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-            <span>{t("pulse.adminOverview.interactiveGuide")}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            disabled={loading}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-3 text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--hub-canvas)] disabled:opacity-60"
-          >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <DesktopButton size="xs" onClick={() => navigate("/admin/servers")}>
+            <Plus className="h-3.5 w-3.5" />
+            <span>{t("pulse.adminOverview.addServer")}</span>
+          </DesktopButton>
+          <DesktopButton size="xs" onClick={() => navigate("/admin/uptime")}>
+            <Plus className="h-3.5 w-3.5" />
+            <span>{t("pulse.adminOverview.newMonitor")}</span>
+          </DesktopButton>
+          <DesktopButton variant="primary" size="xs" onClick={() => navigate("/admin/subscriptions")}>
+            <Plus className="h-3.5 w-3.5" />
+            <span>{t("pulse.adminOverview.importSub")}</span>
+          </DesktopButton>
+          <DesktopButton size="xs" onClick={() => void loadData()} disabled={loading}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            <span>{t("pulse.common.refresh")}</span>
-          </button>
+          </DesktopButton>
         </div>
       </div>
 
-      {/* Interactive Setup Progress Checklist Card */}
+      {/* Compact Quick-Start Strip (only when not yet completed/dismissed) */}
       {showChecklist && (
-        <div className="rounded-2xl border border-[var(--hub-border)] bg-[var(--hub-surface)] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hub-border)] pb-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
-                <Sparkles className="h-4 w-4" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-[var(--hub-ink)]">
-                    {t("pulse.adminOverview.checklistTitle")}
-                  </h2>
-                  <span className="rounded-full border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2 py-0.5 font-mono text-[11px] tabular-nums text-[var(--hub-muted)]">
-                    {t("pulse.adminOverview.checklistProgress", {
-                      done: completedChecklistCount,
-                      total: checklistItems.length,
-                    })}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs text-[var(--hub-muted)]">
-                  {t("pulse.adminOverview.checklistSubtitle")}
-                </p>
-              </div>
-            </div>
-
+        <div className="rounded-[9px] border border-[var(--mt-border)] bg-[var(--mt-card)] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleCompleteGuide()}
-                disabled={savingGuide}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
-              >
-                <Check className="h-3.5 w-3.5" />
-                <span>{t("pulse.adminOverview.completeGuide")}</span>
-              </button>
-              <button
-                type="button"
+              <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+              <span className="text-[13px] font-semibold text-[var(--mt-ink)]">
+                {t("pulse.adminOverview.checklistTitle")}
+              </span>
+              <DesktopTag tone="neutral">
+                {completedChecklistCount}/{checklistItems.length}
+              </DesktopTag>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <DesktopButton
+                size="xs"
+                variant="ghost"
                 onClick={() => void handleDismissGuide()}
                 disabled={savingGuide}
-                className="inline-flex h-8 items-center rounded-lg border border-[var(--hub-border)] px-3 text-xs font-medium text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
               >
                 {t("pulse.adminOverview.later")}
-              </button>
+              </DesktopButton>
+              <DesktopButton
+                size="xs"
+                onClick={() => void handleCompleteGuide()}
+                disabled={savingGuide}
+              >
+                <Check className="h-3 w-3" />
+                <span>{t("pulse.adminOverview.completeGuide")}</span>
+              </DesktopButton>
             </div>
           </div>
 
-          {/* Progress Bar */}
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
-            <div
-              className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-              style={{
-                width: `${(completedChecklistCount / checklistItems.length) * 100}%`,
-              }}
-            />
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {checklistItems.map((item) => {
               const Icon = item.icon;
               return (
                 <Link
                   key={item.key}
                   to={item.to}
-                  className="group flex items-center justify-between gap-3 rounded-xl border border-[var(--hub-border)] bg-[var(--hub-canvas)] p-3.5 no-underline transition-colors hover:border-zinc-300 dark:hover:border-zinc-700"
+                  className="group flex items-center justify-between gap-2 rounded-[7px] border border-[var(--mt-border)] bg-[var(--mt-panel)] px-3 py-2 no-underline transition-colors hover:border-[var(--mt-border-strong)] hover:bg-[var(--mt-row-hover)]"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border ${
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
                         item.done
-                          ? "border-emerald-500 bg-emerald-500 text-white"
-                          : "border-[var(--hub-border)] bg-[var(--hub-surface)] text-[var(--hub-muted)]"
+                          ? "bg-emerald-500 text-white"
+                          : "bg-[var(--mt-card)] text-[var(--mt-muted)]"
                       }`}
                     >
-                      {item.done ? (
-                        <Check className="h-3.5 w-3.5" />
-                      ) : (
-                        <Icon className="h-3.5 w-3.5" />
-                      )}
-                    </div>
+                      {item.done ? <Check className="h-3 w-3" /> : <Icon className="h-3 w-3" />}
+                    </span>
                     <div className="min-w-0">
                       <div
-                        className={`truncate text-xs font-semibold ${
+                        className={`truncate text-[12px] font-medium ${
                           item.done
-                            ? "text-[var(--hub-muted)] line-through"
-                            : "text-[var(--hub-ink)]"
+                            ? "text-[var(--mt-subtle)] line-through"
+                            : "text-[var(--mt-ink)]"
                         }`}
                       >
                         {item.title}
                       </div>
-                      <div className="truncate text-[11px] text-[var(--hub-muted)]">
+                      <div className="truncate text-[11px] text-[var(--mt-muted)]">
                         {item.detail}
                       </div>
                     </div>
                   </div>
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--hub-muted)] transition-transform group-hover:translate-x-0.5" />
+                  <ArrowRight className="h-3 w-3 shrink-0 text-[var(--mt-subtle)] group-hover:translate-x-0.5" />
                 </Link>
               );
             })}
@@ -411,181 +380,275 @@ export default function AdminOverviewPage() {
         </div>
       )}
 
-      {/* 3-Domain Unified Quick-Manage Bento Cards */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      {/* 3-Domain Motty Summary Strips */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
         {/* 1. Server Probes */}
-        <div className="flex flex-col justify-between rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface)] p-5">
-          <div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-medium text-[var(--hub-muted)]">
-                <Server className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                <span>{t("pulse.adminOverview.cardProbes")}</span>
-              </div>
-              <Link
-                to="/admin/servers"
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--hub-ink)] no-underline hover:border-zinc-300 dark:hover:border-zinc-700"
-              >
-                <Plus className="h-3 w-3" />
-                <span>{t("pulse.adminOverview.addServer")}</span>
-              </Link>
+        <div
+          onClick={() => navigate("/admin/servers")}
+          className="group relative cursor-pointer overflow-hidden rounded-[9px] border border-[var(--mt-border)] bg-[var(--mt-card)] p-4 pl-5 transition-colors hover:border-[var(--mt-border-strong)]"
+        >
+          <span className="absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full bg-blue-500" />
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--mt-muted)]">
+              <Server className="h-3.5 w-3.5 text-blue-500" />
+              {t("pulse.adminOverview.cardProbes")}
+            </span>
+            <ArrowRight className="h-3.5 w-3.5 text-[var(--mt-subtle)] transition-transform group-hover:translate-x-0.5" />
+          </div>
+          <div className="mt-2.5 flex items-baseline justify-between gap-2">
+            <div className="font-mono text-[22px] font-semibold tracking-tight tabular-nums text-[var(--mt-ink)]">
+              {probes ? `${probes.online} / ${probes.total}` : `${onboarding?.counts.servers ?? 0}`}
             </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <div>
-                <div className="text-[11px] text-[var(--hub-muted)]">{t("pulse.adminOverview.onlineTotal")}</div>
-                <div className="mt-1 font-mono text-2xl font-semibold tabular-nums">
-                  {probes
-                    ? `${probes.online} / ${probes.total}`
-                    : `${onboarding?.counts.servers ?? 0}`}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[var(--hub-muted)]">{t("pulse.adminOverview.avgCpuMem")}</div>
-                <div className="mt-1 font-mono text-lg font-semibold tabular-nums">
-                  {probes
-                    ? `${probes.avg_cpu.toFixed(0)}% · ${probes.avg_mem_percent.toFixed(0)}%`
-                    : "--"}
-                </div>
-              </div>
+            <div className="font-mono text-[12.5px] font-medium tabular-nums text-[var(--mt-muted)]">
+              {probes ? `CPU ${probes.avg_cpu.toFixed(0)}% · RAM ${probes.avg_mem_percent.toFixed(0)}%` : "--"}
             </div>
           </div>
-
-          <div className="mt-4 flex items-center justify-between border-t border-[var(--hub-border)] pt-3 text-[11px] text-[var(--hub-muted)]">
-            <span className="font-mono tabular-nums">
-              {probes
-                ? `↓ ${formatSpeed(probes.total_net_in_bps)} · ↑ ${formatSpeed(probes.total_net_out_bps)}`
-                : t("pulse.adminOverview.waitingProbeData")}
-            </span>
-            <Link
-              to="/admin/servers"
-              className="inline-flex items-center gap-1 font-medium text-[var(--hub-ink)] no-underline hover:underline"
-            >
-              <span>{t("pulse.common.manage")}</span>
-              <ArrowRight className="h-3 w-3" />
-            </Link>
+          <div className="mt-2 font-mono text-[11px] tabular-nums text-[var(--mt-subtle)]">
+            {probes
+              ? `↓ ${formatSpeed(probes.total_net_in_bps)}  ↑ ${formatSpeed(probes.total_net_out_bps)}`
+              : t("pulse.adminOverview.waitingProbeData")}
           </div>
         </div>
 
-        {/* 2. Service Uptime Monitors */}
-        <div className="flex flex-col justify-between rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface)] p-5">
-          <div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-medium text-[var(--hub-muted)]">
-                <Activity className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                <span>{t("pulse.adminOverview.cardUptime")}</span>
-              </div>
-              <Link
-                to="/admin/uptime"
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--hub-ink)] no-underline hover:border-zinc-300 dark:hover:border-zinc-700"
-              >
-                <Plus className="h-3 w-3" />
-                <span>{t("pulse.adminOverview.newMonitor")}</span>
-              </Link>
+        {/* 2. Uptime Monitors */}
+        <div
+          onClick={() => navigate("/admin/uptime")}
+          className="group relative cursor-pointer overflow-hidden rounded-[9px] border border-[var(--mt-border)] bg-[var(--mt-card)] p-4 pl-5 transition-colors hover:border-[var(--mt-border-strong)]"
+        >
+          <span className="absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full bg-emerald-500" />
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--mt-muted)]">
+              <Activity className="h-3.5 w-3.5 text-emerald-500" />
+              {t("pulse.adminOverview.cardUptime")}
+            </span>
+            <ArrowRight className="h-3.5 w-3.5 text-[var(--mt-subtle)] transition-transform group-hover:translate-x-0.5" />
+          </div>
+          <div className="mt-2.5 flex items-baseline justify-between gap-2">
+            <div className="font-mono text-[22px] font-semibold tracking-tight tabular-nums text-[var(--mt-ink)]">
+              {uptime
+                ? `${uptime.up} / ${uptime.total_monitors}`
+                : `${onboarding?.counts.uptime_monitors ?? 0}`}
             </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <div>
-                <div className="text-[11px] text-[var(--hub-muted)]">{t("pulse.adminOverview.upTotal")}</div>
-                <div className="mt-1 font-mono text-2xl font-semibold tabular-nums">
-                  {uptime
-                    ? `${uptime.up} / ${uptime.total_monitors}`
-                    : `${onboarding?.counts.uptime_monitors ?? 0}`}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[var(--hub-muted)]">{t("pulse.adminOverview.uptime24h")}</div>
-                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {uptime ? `${uptime.overall_uptime_24h.toFixed(2)}%` : "--%"}
-                </div>
-              </div>
+            <div className="font-mono text-[13px] font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+              {uptime ? `${uptime.overall_uptime_24h.toFixed(2)}%` : "--%"}
             </div>
           </div>
-
-          <div className="mt-4 flex items-center justify-between border-t border-[var(--hub-border)] pt-3 text-[11px] text-[var(--hub-muted)]">
-            <span className="font-mono tabular-nums">
-              {t("pulse.adminOverview.avgLatencyDown", {
-                latency: uptime ? formatLatency(uptime.avg_latency_ms) : "--",
-                down: uptime?.down ?? 0,
-              })}
-            </span>
-            <Link
-              to="/admin/uptime"
-              className="inline-flex items-center gap-1 font-medium text-[var(--hub-ink)] no-underline hover:underline"
-            >
-              <span>{t("pulse.common.manage")}</span>
-              <ArrowRight className="h-3 w-3" />
-            </Link>
+          <div className="mt-2 font-mono text-[11px] tabular-nums text-[var(--mt-subtle)]">
+            {t("pulse.adminOverview.avgLatencyDown", {
+              latency: uptime ? formatLatency(uptime.avg_latency_ms) : "--",
+              down: uptime?.down ?? 0,
+            })}
           </div>
         </div>
 
-        {/* 3. Subscriptions & Nodes */}
-        <div className="flex flex-col justify-between rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface)] p-5">
-          <div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-medium text-[var(--hub-muted)]">
-                <Globe className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                <span>{t("pulse.adminOverview.cardSubs")}</span>
-              </div>
-              <Link
-                to="/admin/subscriptions"
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--hub-ink)] no-underline hover:border-zinc-300 dark:hover:border-zinc-700"
-              >
-                <Plus className="h-3 w-3" />
-                <span>{t("pulse.adminOverview.importSub")}</span>
-              </Link>
+        {/* 3. Proxy Subscriptions */}
+        <div
+          onClick={() => navigate("/admin/subscriptions")}
+          className="group relative cursor-pointer overflow-hidden rounded-[9px] border border-[var(--mt-border)] bg-[var(--mt-card)] p-4 pl-5 transition-colors hover:border-[var(--mt-border-strong)]"
+        >
+          <span className="absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full bg-violet-500" />
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--mt-muted)]">
+              <Globe className="h-3.5 w-3.5 text-violet-500" />
+              {t("pulse.adminOverview.cardSubs")}
+            </span>
+            <ArrowRight className="h-3.5 w-3.5 text-[var(--mt-subtle)] transition-transform group-hover:translate-x-0.5" />
+          </div>
+          <div className="mt-2.5 flex items-baseline justify-between gap-2">
+            <div className="font-mono text-[22px] font-semibold tracking-tight tabular-nums text-[var(--mt-ink)]">
+              {subs
+                ? `${subs.available_nodes} / ${subs.total_nodes}`
+                : `${onboarding?.counts.subscription_nodes ?? 0}`}
             </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <div>
-                <div className="text-[11px] text-[var(--hub-muted)]">{t("pulse.adminOverview.availTotal")}</div>
-                <div className="mt-1 font-mono text-2xl font-semibold tabular-nums">
-                  {subs
-                    ? `${subs.available_nodes} / ${subs.total_nodes}`
-                    : `${onboarding?.counts.subscription_nodes ?? 0}`}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[var(--hub-muted)]">{t("pulse.adminOverview.pureResidential")}</div>
-                <div className="mt-1 font-mono text-lg font-semibold tabular-nums">
-                  {subs ? `${subs.pure_nodes} · ${subs.residential_nodes}` : "--"}
-                </div>
-              </div>
+            <div className="font-mono text-[12.5px] font-medium tabular-nums text-[var(--mt-muted)]">
+              {subs
+                ? `${isZh ? "纯净" : "Pure"} ${subs.pure_nodes} · ${isZh ? "住宅" : "Res"} ${subs.residential_nodes}`
+                : "--"}
             </div>
           </div>
-
-          <div className="mt-4 flex items-center justify-between border-t border-[var(--hub-border)] pt-3 text-[11px] text-[var(--hub-muted)]">
-            <span className="font-mono tabular-nums">
-              {t("pulse.adminOverview.subSourceCount", {
-                count: subs?.total_subscriptions ?? onboarding?.counts.subscriptions ?? 0,
-              })}
-            </span>
-            <Link
-              to="/admin/subscriptions"
-              className="inline-flex items-center gap-1 font-medium text-[var(--hub-ink)] no-underline hover:underline"
-            >
-              <span>{t("pulse.common.manage")}</span>
-              <ArrowRight className="h-3 w-3" />
-            </Link>
+          <div className="mt-2 font-mono text-[11px] tabular-nums text-[var(--mt-subtle)]">
+            {t("pulse.adminOverview.subSourceCount", {
+              count: subs?.total_subscriptions ?? onboarding?.counts.subscriptions ?? 0,
+            })}
+            {subs && subs.avg_latency_ms > 0 ? ` · avg ${Math.round(subs.avg_latency_ms)}ms` : ""}
           </div>
         </div>
       </div>
 
-      {/* Bottom Row: Recent Events + System Storage */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface)] p-5 lg:col-span-7">
-          <div className="flex items-center justify-between border-b border-[var(--hub-border)] pb-3">
-            <h2 className="text-sm font-semibold text-[var(--hub-ink)]">
+      {/* Live Dense Workspace Previews (fills the workbench with actionable live data) */}
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+        {/* Live Probes List */}
+        <section className="flex flex-col rounded-[9px] border border-[var(--mt-border)] bg-[var(--mt-card)]">
+          <div className="flex items-center justify-between border-b border-[var(--mt-border)] px-3.5 py-2.5">
+            <span className="text-[12.5px] font-semibold text-[var(--mt-ink)]">
+              {isZh ? "探针节点速览" : "Active Hosts"}
+            </span>
+            <Link
+              to="/admin/servers"
+              className="text-[11.5px] font-medium text-[var(--mt-muted)] no-underline hover:text-[var(--mt-ink)]"
+            >
+              {t("pulse.common.manage")} →
+            </Link>
+          </div>
+          <div className="space-y-1.5 p-2.5">
+            {(probes?.top_nodes ?? []).length > 0 ? (
+              probes!.top_nodes.slice(0, 5).map((node) => (
+                <DesktopAccentRow
+                  key={node.uuid}
+                  tone={node.online ? "green" : "rose"}
+                  onClick={() => navigate(`/instance/${node.uuid}`)}
+                  className="cursor-pointer px-3 py-2 pl-4"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 truncate text-[12.5px] font-medium text-[var(--mt-ink)]">
+                      {node.region && <span>{countryCodeToFlagEmoji(node.region)}</span>}
+                      <span className="truncate">{node.name}</span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums text-[var(--mt-muted)]">
+                    <span>C {node.cpu.toFixed(0)}%</span>
+                    <span>M {node.mem_percent.toFixed(0)}%</span>
+                    <span className="hidden text-[var(--mt-subtle)] sm:inline">
+                      ↓{formatSpeed(node.net_in)}
+                    </span>
+                  </div>
+                </DesktopAccentRow>
+              ))
+            ) : (
+              <div className="py-7 text-center text-[12px] text-[var(--mt-subtle)]">
+                {isZh ? "暂无服务器探针节点" : "No server probes yet"}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Live Uptime Monitors List */}
+        <section className="flex flex-col rounded-[9px] border border-[var(--mt-border)] bg-[var(--mt-card)]">
+          <div className="flex items-center justify-between border-b border-[var(--mt-border)] px-3.5 py-2.5">
+            <span className="text-[12.5px] font-semibold text-[var(--mt-ink)]">
+              {isZh ? "服务可用性速览" : "Uptime Monitors"}
+            </span>
+            <Link
+              to="/admin/uptime"
+              className="text-[11.5px] font-medium text-[var(--mt-muted)] no-underline hover:text-[var(--mt-ink)]"
+            >
+              {t("pulse.common.manage")} →
+            </Link>
+          </div>
+          <div className="space-y-1.5 p-2.5">
+            {(uptime?.top_monitors ?? []).length > 0 ? (
+              uptime!.top_monitors.slice(0, 5).map((mon) => (
+                <DesktopAccentRow
+                  key={mon.id}
+                  tone={mon.status === 1 ? "green" : mon.status === 0 ? "rose" : "amber"}
+                  onClick={() => navigate("/admin/uptime")}
+                  className="cursor-pointer flex-col items-stretch gap-1.5 px-3 py-2 pl-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[12.5px] font-medium text-[var(--mt-ink)]">
+                      {mon.name}
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--mt-muted)]">
+                      {formatLatency(mon.latency_ms)} ·{" "}
+                      <span className="text-emerald-600 dark:text-emerald-400">
+                        {mon.uptime_24h.toFixed(1)}%
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex h-2 items-center gap-[2px]">
+                    {(mon.recent_beats ?? []).slice(-28).map((b, i) => (
+                      <span
+                        key={i}
+                        className={`h-full flex-1 rounded-[1.5px] ${
+                          b === 1
+                            ? "bg-emerald-500/85"
+                            : b === 0
+                              ? "bg-rose-500/85"
+                              : "bg-amber-500/75"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </DesktopAccentRow>
+              ))
+            ) : (
+              <div className="py-7 text-center text-[12px] text-[var(--mt-subtle)]">
+                {isZh ? "暂无服务监控项" : "No uptime monitors yet"}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Subscriptions Health List */}
+        <section className="flex flex-col rounded-[9px] border border-[var(--mt-border)] bg-[var(--mt-card)]">
+          <div className="flex items-center justify-between border-b border-[var(--mt-border)] px-3.5 py-2.5">
+            <span className="text-[12.5px] font-semibold text-[var(--mt-ink)]">
+              {isZh ? "订阅与节点健康" : "Subscription Sources"}
+            </span>
+            <Link
+              to="/admin/subscriptions"
+              className="text-[11.5px] font-medium text-[var(--mt-muted)] no-underline hover:text-[var(--mt-ink)]"
+            >
+              {t("pulse.common.manage")} →
+            </Link>
+          </div>
+          <div className="space-y-1.5 p-2.5">
+            {(subs?.items ?? []).length > 0 ? (
+              subs!.items.slice(0, 5).map((sub) => (
+                <DesktopAccentRow
+                  key={sub.id}
+                  tone={sub.min_latency_ms > 0 ? "blue" : "purple"}
+                  onClick={() => navigate("/admin/subscriptions")}
+                  className="cursor-pointer px-3 py-2 pl-4"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12.5px] font-medium text-[var(--mt-ink)]">
+                      {sub.name}
+                    </div>
+                    <div className="font-mono text-[11px] tabular-nums text-[var(--mt-muted)]">
+                      {sub.node_count} {isZh ? "节点" : "nodes"}
+                      {sub.total > 0
+                        ? ` · ${formatBytes(sub.upload + sub.download)} / ${formatBytes(sub.total)}`
+                        : ""}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                    {sub.min_latency_ms > 0 && (
+                      <DesktopTag tone="green">{sub.min_latency_ms}ms</DesktopTag>
+                    )}
+                    {sub.best_fraud_score >= 0 && (
+                      <DesktopTag tone={sub.best_fraud_score <= 35 ? "blue" : "amber"}>
+                        IP {sub.best_fraud_score}
+                      </DesktopTag>
+                    )}
+                  </div>
+                </DesktopAccentRow>
+              ))
+            ) : (
+              <div className="py-7 text-center text-[12px] text-[var(--mt-subtle)]">
+                {isZh ? "暂无代理订阅源" : "No proxy subscriptions yet"}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Bottom Row: Events & Local Storage */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+        <div className="rounded-[9px] border border-[var(--mt-border)] bg-[var(--mt-card)] lg:col-span-7">
+          <div className="flex items-center justify-between border-b border-[var(--mt-border)] px-3.5 py-2.5">
+            <h2 className="text-[12.5px] font-semibold text-[var(--mt-ink)]">
               {t("pulse.adminOverview.recentEvents")}
             </h2>
             <Link
               to="/admin/logs"
-              className="text-xs font-medium text-[var(--hub-muted)] no-underline hover:text-[var(--hub-ink)]"
+              className="text-[11.5px] font-medium text-[var(--mt-muted)] no-underline hover:text-[var(--mt-ink)]"
             >
-              {t("pulse.adminOverview.auditLogs")}
+              {t("pulse.adminOverview.auditLogs")} →
             </Link>
           </div>
 
-          <div className="mt-3 divide-y divide-[var(--hub-border)]">
+          <div className="divide-y divide-[var(--mt-border)] px-3.5">
             {events.length > 0 ? (
               events.slice(0, 6).map((evt) => {
                 const dotColor =
@@ -597,29 +660,21 @@ export default function AdminOverviewPage() {
                 return (
                   <div
                     key={evt.id}
-                    className="flex items-start justify-between gap-3 py-2.5"
+                    className="flex items-center justify-between gap-3 py-2"
                   >
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <span
-                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotColor}`}
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-xs font-medium text-[var(--hub-ink)]">
-                            {evt.title}
-                          </span>
-                          <span className="rounded border border-[var(--hub-border)] px-1.5 py-0 text-[10px] uppercase text-[var(--hub-muted)]">
-                            {evt.source}
-                          </span>
-                        </div>
-                        {evt.detail && (
-                          <div className="mt-0.5 truncate text-xs text-[var(--hub-muted)]">
-                            {evt.detail}
-                          </div>
-                        )}
-                      </div>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
+                      <span className="truncate text-[12.5px] font-medium text-[var(--mt-ink)]">
+                        {evt.title}
+                      </span>
+                      <DesktopTag>{evt.source}</DesktopTag>
+                      {evt.detail && (
+                        <span className="hidden truncate text-[11.5px] text-[var(--mt-muted)] md:inline">
+                          {evt.detail}
+                        </span>
+                      )}
                     </div>
-                    <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums text-[var(--hub-muted)]">
+                    <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums text-[var(--mt-subtle)]">
                       <Clock className="h-3 w-3" />
                       {formatRelativeTime(evt.created_at)}
                     </span>
@@ -627,87 +682,75 @@ export default function AdminOverviewPage() {
                 );
               })
             ) : (
-              <div className="py-10 text-center text-xs text-[var(--hub-muted)]">
+              <div className="py-7 text-center text-[12px] text-[var(--mt-subtle)]">
                 {t("pulse.overview.noEvents")}
               </div>
             )}
           </div>
         </div>
 
-        <div className="space-y-4 lg:col-span-5">
-          {/* System Storage Card */}
-          <div className="rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface)] p-5">
-            <div className="flex items-center justify-between border-b border-[var(--hub-border)] pb-3">
-              <div className="flex items-center gap-2">
-                <Database className="h-4 w-4 text-[var(--hub-muted)]" />
-                <h2 className="text-sm font-semibold text-[var(--hub-ink)]">
-                  {t("pulse.adminOverview.storageTitle")}
-                </h2>
-              </div>
-              <Link
-                to="/admin/settings/metrics"
-                className="text-xs font-medium text-blue-600 no-underline hover:underline dark:text-blue-400"
-              >
-                {t("pulse.adminOverview.maintenanceLink")}
-              </Link>
+        <div className="rounded-[9px] border border-[var(--mt-border)] bg-[var(--mt-card)] lg:col-span-5">
+          <div className="flex items-center justify-between border-b border-[var(--mt-border)] px-3.5 py-2.5">
+            <div className="flex items-center gap-1.5">
+              <Database className="h-3.5 w-3.5 text-[var(--mt-muted)]" />
+              <h2 className="text-[12.5px] font-semibold text-[var(--mt-ink)]">
+                {t("pulse.adminOverview.storageTitle")}
+              </h2>
             </div>
+            <Link
+              to="/admin/settings/metrics"
+              className="text-[11.5px] font-medium text-blue-600 no-underline hover:underline dark:text-blue-400"
+            >
+              {t("pulse.adminOverview.maintenanceLink")}
+            </Link>
+          </div>
 
-            <div className="mt-3 space-y-2.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-[var(--hub-muted)]">{t("pulse.adminOverview.mainDb")}</span>
-                <span className="font-mono tabular-nums">
-                  {dbSize?.main?.driver || "sqlite"} ·{" "}
-                  {dbSize?.main?.size != null
-                    ? formatBytes(dbSize.main.size)
-                    : "--"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-[var(--hub-muted)]">{t("pulse.adminOverview.metricDb")}</span>
-                <span className="font-mono tabular-nums">
-                  {dbSize?.monitoring?.driver || "sqlite"} ·{" "}
-                  {dbSize?.monitoring?.size != null
-                    ? formatBytes(dbSize.monitoring.size)
-                    : "--"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between border-t border-[var(--hub-border)] pt-2.5">
-                <span className="inline-flex items-center gap-1.5 font-medium">
-                  <HardDrive className="h-3.5 w-3.5 text-[var(--hub-muted)]" />
-                  {t("pulse.adminOverview.localTotal")}
-                </span>
-                <span className="font-mono font-semibold tabular-nums">
-                  {dbSize?.local_total != null
-                    ? formatBytes(dbSize.local_total)
-                    : "--"}
-                </span>
-              </div>
+          <div className="space-y-2 p-3.5 text-[12px]">
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--mt-muted)]">{t("pulse.adminOverview.mainDb")}</span>
+              <span className="font-mono tabular-nums text-[var(--mt-ink)]">
+                {dbSize?.main?.driver || "sqlite"} ·{" "}
+                {dbSize?.main?.size != null ? formatBytes(dbSize.main.size) : "--"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--mt-muted)]">{t("pulse.adminOverview.metricDb")}</span>
+              <span className="font-mono tabular-nums text-[var(--mt-ink)]">
+                {dbSize?.monitoring?.driver || "sqlite"} ·{" "}
+                {dbSize?.monitoring?.size != null ? formatBytes(dbSize.monitoring.size) : "--"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between border-t border-[var(--mt-border)] pt-2">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--mt-ink)]">
+                <HardDrive className="h-3.5 w-3.5 text-[var(--mt-muted)]" />
+                {t("pulse.adminOverview.localTotal")}
+              </span>
+              <span className="font-mono font-semibold tabular-nums text-[var(--mt-ink)]">
+                {dbSize?.local_total != null ? formatBytes(dbSize.local_total) : "--"}
+              </span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* First-Visit Interactive Walkthrough Modal */}
+      {/* On-demand Interactive Walkthrough Modal (triggered from top toolbar) */}
       {guideOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 backdrop-blur-[2px]"
           onClick={() => setGuideOpen(false)}
         >
           <div
-            className="w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--hub-border)] bg-[var(--hub-surface)] shadow-2xl"
+            className="w-full max-w-lg overflow-hidden rounded-[12px] border border-[var(--mt-border-strong)] bg-[var(--mt-card)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-[var(--hub-border)] px-6 py-4">
+            <div className="flex items-center justify-between border-b border-[var(--mt-border)] px-5 py-3.5">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
-                  <Compass className="h-4 w-4" />
-                </span>
+                <Compass className="h-4 w-4 text-emerald-500" />
                 <div>
-                  <div className="text-sm font-semibold text-[var(--hub-ink)]">
+                  <div className="text-[13.5px] font-semibold text-[var(--mt-ink)]">
                     {t("pulse.adminOverview.modalTitle")}
                   </div>
-                  <div className="font-mono text-[11px] text-[var(--hub-muted)]">
+                  <div className="font-mono text-[11px] text-[var(--mt-muted)]">
                     {t("pulse.adminOverview.modalStep", {
                       current: guideStep + 1,
                       total: WALKTHROUGH_STEP_DEFS.length,
@@ -718,117 +761,104 @@ export default function AdminOverviewPage() {
               <button
                 type="button"
                 onClick={() => setGuideOpen(false)}
-                className="rounded-lg p-1 text-[var(--hub-muted)] hover:bg-[var(--hub-canvas)] hover:text-[var(--hub-ink)]"
+                className="rounded p-1 text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            {/* Stepper Pills */}
-            <div className="grid grid-cols-4 gap-1.5 border-b border-[var(--hub-border)] bg-[var(--hub-canvas)]/60 px-6 py-2.5">
+            <div className="grid grid-cols-4 gap-1.5 border-b border-[var(--mt-border)] bg-[var(--mt-card-subtle)] px-5 py-2">
               {WALKTHROUGH_STEP_DEFS.map((s, idx) => (
                 <button
                   key={s.titleKey}
                   type="button"
                   onClick={() => handleStepChange(idx)}
-                  className={`h-1.5 rounded-full transition-colors ${
+                  className={`h-1 rounded-full transition-colors ${
                     idx === guideStep
-                      ? "bg-zinc-900 dark:bg-zinc-100"
+                      ? "bg-[var(--mt-ink)]"
                       : idx < guideStep
                         ? "bg-emerald-500"
-                        : "bg-zinc-200 dark:bg-zinc-800"
+                        : "bg-[var(--mt-border-strong)]"
                   }`}
-                  aria-label={t("pulse.adminOverview.stepAria", { num: idx + 1 })}
                 />
               ))}
             </div>
 
-            {/* Body */}
-            <div className="space-y-4 px-6 py-6">
-              <div className="flex items-start gap-3.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--hub-border)] bg-[var(--hub-canvas)]">
-                  <WalkthroughIcon className="h-5 w-5 text-[var(--hub-ink)]" />
+            <div className="space-y-3.5 px-5 py-5">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-[var(--mt-border)] bg-[var(--mt-panel)]">
+                  <WalkthroughIcon className="h-4 w-4 text-[var(--mt-ink)]" />
                 </div>
                 <div>
-                  <h3 className="text-base font-semibold text-[var(--hub-ink)]">
+                  <h3 className="text-[14px] font-semibold text-[var(--mt-ink)]">
                     {t(activeWalkthrough.titleKey)}
                   </h3>
-                  <p className="text-xs text-[var(--hub-muted)]">
+                  <p className="text-[12px] text-[var(--mt-muted)]">
                     {t(activeWalkthrough.subtitleKey)}
                   </p>
                 </div>
               </div>
 
-              <p className="text-xs leading-relaxed text-[var(--hub-ink)]/90">
+              <p className="text-[12.5px] leading-relaxed text-[var(--mt-ink)]/90">
                 {t(activeWalkthrough.descKey)}
               </p>
 
-              <div className="space-y-2 rounded-xl border border-[var(--hub-border)] bg-[var(--hub-canvas)] p-3.5">
+              <div className="space-y-1.5 rounded-[8px] border border-[var(--mt-border)] bg-[var(--mt-panel)] p-3">
                 {activeWalkthrough.highlightKeys.map((ptKey) => (
-                  <div key={ptKey} className="flex items-start gap-2 text-xs">
+                  <div key={ptKey} className="flex items-start gap-2 text-[12px]">
                     <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                    <span className="text-[var(--hub-ink)]">{t(ptKey)}</span>
+                    <span className="text-[var(--mt-ink)]">{t(ptKey)}</span>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Footer */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--hub-border)] bg-[var(--hub-canvas)]/50 px-6 py-3.5">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleDismissGuide()}
-                  disabled={savingGuide}
-                  className="text-xs text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
-                >
-                  {t("pulse.adminOverview.later")}
-                </button>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--mt-border)] bg-[var(--mt-card-subtle)] px-5 py-3">
+              <DesktopButton
+                size="xs"
+                variant="ghost"
+                onClick={() => void handleDismissGuide()}
+                disabled={savingGuide}
+              >
+                {t("pulse.adminOverview.later")}
+              </DesktopButton>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 {guideStep > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleStepChange(guideStep - 1)}
-                    className="inline-flex h-8 items-center rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-3 text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--hub-canvas)]"
-                  >
+                  <DesktopButton size="xs" onClick={() => handleStepChange(guideStep - 1)}>
                     {t("pulse.adminOverview.prevStep")}
-                  </button>
+                  </DesktopButton>
                 )}
-
-                <button
-                  type="button"
+                <DesktopButton
+                  size="xs"
                   onClick={() => {
                     void persistOnboarding({ current_step: guideStep }, true);
                     setGuideOpen(false);
                     navigate(activeWalkthrough.ctaTo);
                   }}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-3 text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--hub-canvas)]"
                 >
                   <span>{t(activeWalkthrough.ctaKey)}</span>
                   <ArrowRight className="h-3 w-3" />
-                </button>
-
+                </DesktopButton>
                 {guideStep < WALKTHROUGH_STEP_DEFS.length - 1 ? (
-                  <button
-                    type="button"
+                  <DesktopButton
+                    size="xs"
+                    variant="primary"
                     onClick={() => handleStepChange(guideStep + 1)}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-zinc-900 px-3.5 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
                   >
                     <span>{t("pulse.adminOverview.nextStep")}</span>
                     <ArrowRight className="h-3 w-3" />
-                  </button>
+                  </DesktopButton>
                 ) : (
-                  <button
-                    type="button"
+                  <DesktopButton
+                    size="xs"
+                    variant="primary"
                     disabled={savingGuide}
                     onClick={() => void handleCompleteGuide()}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
                   >
                     <ShieldCheck className="h-3.5 w-3.5" />
                     <span>{t("pulse.adminOverview.completeGuide")}</span>
-                  </button>
+                  </DesktopButton>
                 )}
               </div>
             </div>

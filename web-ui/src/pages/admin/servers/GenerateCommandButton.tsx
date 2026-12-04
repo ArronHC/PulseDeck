@@ -1,38 +1,29 @@
-import type { NodeDetail } from "@/contexts/NodeDetailsContext";
 import { Flex, Button, Dialog, IconButton, TextArea, SegmentedControl } from "@radix-ui/themes";
 import { Copy, Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { Platform } from "./types";
-import { buildInstallCommand, copyText } from "./installCommand";
-import useInstallOptions from "./useInstallOptions";
+import type { NodeDialogProps, Platform } from "./types";
+import { copyText } from "./installCommand";
+import type { InstallOptionsState } from "./useInstallOptions";
 import InstallOptionFields from "./InstallOptionFields";
 
 export default function GenerateCommandButton({
-  node,
-  settings,
-  isSnapshotBackend,
+  installState,
+  generateCommand,
+  open,
+  setOpen,
 }: {
-  node: NodeDetail;
-  settings: any;
-  isSnapshotBackend: boolean;
-}) {
-  const installState = useInstallOptions(isSnapshotBackend);
+  installState: InstallOptionsState;
+  generateCommand: () => string;
+} & NodeDialogProps) {
   const { selectedPlatform, setSelectedPlatform } = installState;
-
-  const generateCommand = () =>
-    buildInstallCommand(installState, {
-      scriptDomain: settings.script_domain,
-      identityArgs: ["-t", node.token || ""],
-    });
-
   const copyToClipboard = (text: string) =>
     copyText(text, t("copy_success", "已复制到剪贴板"));
   const { t } = useTranslation();
   return (
-    <Dialog.Root>
+    <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger>
-        <IconButton variant="ghost" title={t("admin.nodeTable.installCommand")}>
-          <Download size="18" />
+        <IconButton size="1" variant="ghost" title={t("admin.nodeTable.installCommand")} aria-label={t("admin.nodeTable.installCommand")}>
+          <Download size={14} />
         </IconButton>
       </Dialog.Trigger>
       <Dialog.Content>

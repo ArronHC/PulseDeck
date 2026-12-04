@@ -24,8 +24,8 @@ export function HubCard({
   return (
     <div
       onClick={onClick}
-      className={`rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface)] transition-colors ${
-        onClick ? "cursor-pointer hover:border-zinc-300 dark:hover:border-zinc-700" : ""
+      className={`rounded-[9px] border border-[var(--mt-border)] bg-[var(--mt-card)] transition-colors ${
+        onClick ? "cursor-pointer hover:border-[var(--mt-border-strong)]" : ""
       } ${className}`}
     >
       {children}

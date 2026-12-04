@@ -2,16 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
-  AlertCircle,
-  AlertTriangle,
-  CheckCircle2,
+  ChevronRight,
+  Ellipsis,
   Pause,
-  PauseCircle,
   Pencil,
   Play,
   Plus,
   RefreshCw,
-  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -21,6 +18,7 @@ import {
   createUptimeMonitor,
   deleteKumaSource,
   deleteUptimeMonitor,
+  fetchUptimeIncidents,
   fetchUptimeSummary,
   formatLatency,
   formatRelativeTime,
@@ -30,11 +28,14 @@ import {
 } from "@/lib/hubApi";
 import type {
   KumaSource,
+  UptimeIncident,
   UptimeMonitor,
   UptimeMonitorPayload,
   UptimeSummaryData,
 } from "@/types/hub";
-import { HeartbeatStrip, HubCard, HubEmptyState } from "@/components/hub/HubUi";
+import { HeartbeatStrip } from "@/components/hub/HubUi";
+import { DesktopAccentRow, DesktopButton, DesktopFilterPills, DesktopFooterStatus, DesktopGroupHeader, DesktopSearchInput, DesktopTag, DesktopToolbar } from "@/components/desktop/DesktopPrimitives";
+import { DesktopContextMenu, useDesktopContextMenu, type ContextMenuItem } from "@/components/desktop/DesktopContextMenu";
 import { toast } from "sonner";
 
 const DEFAULT_FORM: UptimeMonitorPayload = {
@@ -48,11 +49,24 @@ const DEFAULT_FORM: UptimeMonitorPayload = {
   enabled: true,
 };
 
+function monitorStatus(monitor: UptimeMonitor) {
+  if (!monitor.enabled) return "paused";
+  if (monitor.status === 1) return "up";
+  if (monitor.status === 0) return "down";
+  return "pending";
+}
+
 export default function UptimeManagePage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const zh = i18n.language.startsWith("zh");
+  const { menu, openContextMenu, closeContextMenu } = useDesktopContextMenu();
   const [summary, setSummary] = useState<UptimeSummaryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [incidents, setIncidents] = useState<UptimeIncident[] | null>(null);
+  const [selectedMonitor, setSelectedMonitor] = useState<number | null>(null);
+  const [selectedStatus, setSelectedStatus] = useState("all");
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [selectedGroup, setSelectedGroup] = useState("all");
   const [busyActionId, setBusyActionId] = useState<number | null>(null);
 
@@ -76,8 +90,12 @@ export default function UptimeManagePage() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const sumRes = await fetchUptimeSummary(24);
+      const [sumRes, incidentsRes] = await Promise.all([
+        fetchUptimeSummary(24),
+        fetchUptimeIncidents(15).catch(() => null),
+      ]);
       setSummary(sumRes);
+      setIncidents(incidentsRes);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("pulse.adminUptime.loadFailed"));
     } finally {
@@ -89,27 +107,32 @@ export default function UptimeManagePage() {
     void loadAll();
   }, [loadAll]);
 
-  const groups = useMemo(() => {
-    const set = new Set<string>();
-    for (const m of summary?.monitors ?? []) {
-      if (m.group && m.group.trim()) set.add(m.group.trim());
+  const groupName = useCallback((monitor: UptimeMonitor) => monitor.group?.trim() || t("pulse.common.defaultGroup"), [t]);
+  const { groups, statusCounts } = useMemo(() => {
+    const names = new Set<string>();
+    const counts = { up: 0, down: 0, paused: 0, pending: 0 };
+    for (const monitor of summary?.monitors ?? []) {
+      names.add(groupName(monitor));
+      counts[monitorStatus(monitor)]++;
     }
-    return Array.from(set).sort();
-  }, [summary?.monitors]);
+    return { groups: [...names].sort(), statusCounts: counts };
+  }, [summary?.monitors, groupName]);
 
-  const filteredMonitors = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return (summary?.monitors ?? []).filter((m) => {
-      if (selectedGroup !== "all" && (m.group || t("pulse.common.defaultGroup")) !== selectedGroup) {
-        return false;
-      }
-      if (q) {
-        const hay = `${m.name} ${m.target} ${m.group} ${m.type} ${m.source}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [summary?.monitors, selectedGroup, search, t]);
+  const currentGroup = groups.some((group) => `group:${group}` === selectedGroup) ? selectedGroup : "all";
+  const groupedMonitors = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const result = new Map<string, UptimeMonitor[]>();
+    for (const monitor of summary?.monitors ?? []) {
+      const group = groupName(monitor);
+      if (currentGroup !== "all" && currentGroup !== `group:${group}`) continue;
+      if (selectedStatus !== "all" && selectedStatus !== monitorStatus(monitor)) continue;
+      if (query && !`${monitor.name} ${monitor.target} ${group} ${monitor.type} ${monitor.source}`.toLowerCase().includes(query)) continue;
+      const members = result.get(group);
+      if (members) members.push(monitor);
+      else result.set(group, [monitor]);
+    }
+    return result;
+  }, [summary?.monitors, groupName, currentGroup, selectedStatus, search]);
 
   const openCreateModal = () => {
     setEditingMonitor(null);
@@ -268,311 +291,203 @@ export default function UptimeManagePage() {
     }
   };
 
+  const toggleGroup = (name: string) => setCollapsed((current) => {
+    const next = new Set(current);
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    return next;
+  });
+
+  const monitorActions = (mon: UptimeMonitor): ContextMenuItem[] => {
+    const busy = busyActionId !== null;
+    return [
+      { id: "check", label: t("pulse.adminUptime.checkNowTitle"), icon: Play, disabled: busy, onSelect: () => void handleCheckNow(mon.id) },
+      ...(mon.source === "kuma" ? [] : [
+        {
+          id: "toggle",
+          label: t(mon.enabled ? "pulse.adminUptime.pauseTitle" : "pulse.adminUptime.resumeTitle"),
+          icon: mon.enabled ? Pause : Play,
+          disabled: busy,
+          onSelect: () => void handleToggleEnabled(mon),
+        },
+        { id: "edit", label: t("pulse.common.edit"), icon: Pencil, disabled: busy, onSelect: () => openEditModal(mon) },
+      ]),
+      { id: "delete", label: t("pulse.common.delete"), icon: Trash2, dividerBefore: true, danger: true, disabled: busy, onSelect: () => void handleDeleteMonitor(mon) },
+    ];
+  };
+
+  const columnLayout = "grid grid-cols-[minmax(12rem,1.15fr)_4rem_9rem_minmax(18rem,1fr)_7.5rem] items-center gap-x-3";
+  const total = summary?.monitors.length ?? 0;
+
   return (
-    <div className="space-y-6">
-      {/* Header & Admin Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--hub-ink)]">
-            {t("pulse.adminUptime.title")}
-          </h1>
-          <p className="mt-0.5 text-xs text-[var(--hub-muted)]">
-            {t("pulse.adminUptime.subtitle")}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadAll()}
-            disabled={loading}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-2.5 text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--hub-canvas)] disabled:opacity-60"
+    <div className="flex h-full min-h-0 flex-col">
+      <DesktopToolbar
+        className="shrink-0"
+        left={<DesktopSearchInput value={search} onChange={setSearch} placeholder={t("pulse.adminUptime.searchPlaceholder")} className="min-w-40 max-w-md flex-1" />}
+        right={
+          <>
+            <DesktopButton onClick={() => void loadAll()} disabled={loading} title={t("pulse.common.refresh")} aria-label={t("pulse.common.refresh")}>
+              <RefreshCw size={14} className={loading ? "animate-spin" : undefined} />
+            </DesktopButton>
+            <DesktopButton onClick={() => void openKumaModal()}>
+              <Activity size={14} />
+              {t("pulse.adminUptime.kumaSourcesBtn")}
+            </DesktopButton>
+            <DesktopButton variant="primary" onClick={openCreateModal}>
+              <Plus size={14} />
+              {t("pulse.adminUptime.newMonitorBtn")}
+            </DesktopButton>
+          </>
+        }
+      />
+      <DesktopFilterPills
+        className="shrink-0"
+        activeKey={selectedStatus}
+        onChange={setSelectedStatus}
+        items={[
+          { key: "all", label: t("common.all"), count: total },
+          { key: "up", label: t("pulse.adminUptime.up", zh ? "在线" : "Up"), count: statusCounts.up },
+          { key: "down", label: t("pulse.adminUptime.statDown"), count: statusCounts.down },
+          { key: "paused", label: t("pulse.adminUptime.statPaused"), count: statusCounts.paused },
+        ]}
+        right={groups.length > 1 && (
+          <select
+            aria-label={t("common.group")}
+            value={currentGroup}
+            onChange={(event) => setSelectedGroup(event.target.value)}
+            className="h-7 max-w-44 rounded-md border border-[var(--mt-border)] bg-[var(--mt-card)] px-2 text-xs"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            <span>{t("pulse.common.refresh")}</span>
-          </button>
+            <option value="all">{t("pulse.adminUptime.allGroups", zh ? "所有分组" : "All groups")}</option>
+            {groups.map((group) => <option key={group} value={`group:${group}`}>{group}</option>)}
+          </select>
+        )}
+      />
 
-          <button
-            type="button"
-            onClick={() => void openKumaModal()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] px-3 text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--hub-canvas)]"
-          >
-            <Activity className="h-3.5 w-3.5 text-emerald-600" />
-            <span>{t("pulse.adminUptime.kumaSourcesBtn")}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>{t("pulse.adminUptime.newMonitorBtn")}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Summary Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        <HubCard className="p-4">
-          <div className="text-[11px] text-[var(--hub-muted)]">{t("pulse.adminUptime.statTotal")}</div>
-          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">
-            {summary?.total ?? 0}
-          </div>
-        </HubCard>
-        <HubCard className="p-4">
-          <div className="text-[11px] text-[var(--hub-muted)]">{t("pulse.adminUptime.statUp")}</div>
-          <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-            {summary?.up ?? 0}
-          </div>
-        </HubCard>
-        <HubCard className="p-4">
-          <div className="text-[11px] text-[var(--hub-muted)]">{t("pulse.adminUptime.statDown")}</div>
-          <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-rose-600 dark:text-rose-400">
-            {summary?.down ?? 0}
-          </div>
-        </HubCard>
-        <HubCard className="p-4">
-          <div className="text-[11px] text-[var(--hub-muted)]">{t("pulse.adminUptime.statPaused")}</div>
-          <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-[var(--hub-muted)]">
-            {summary?.paused ?? 0}
-          </div>
-        </HubCard>
-        <HubCard className="col-span-2 p-4 sm:col-span-1">
-          <div className="text-[11px] text-[var(--hub-muted)]">{t("pulse.adminUptime.statUptime24h")}</div>
-          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">
-            {summary ? `${summary.overall_uptime.toFixed(2)}%` : "--%"}
-          </div>
-        </HubCard>
-      </div>
-
-      {/* Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSelectedGroup("all")}
-            className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-              selectedGroup === "all"
-                ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
-                : "border-[var(--hub-border)] bg-[var(--hub-surface)] text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
-            }`}
-          >
-            {t("pulse.uptime.allCount", { count: summary?.monitors.length ?? 0 })}
-          </button>
-          {groups.map((grp) => (
-            <button
-              key={grp}
-              type="button"
-              onClick={() => setSelectedGroup(grp)}
-              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                selectedGroup === grp
-                  ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
-                  : "border-[var(--hub-border)] bg-[var(--hub-surface)] text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
-              }`}
-            >
-              {grp}
-            </button>
-          ))}
-        </div>
-
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--hub-muted)]" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t("pulse.adminUptime.searchPlaceholder")}
-            className="h-8 w-56 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-surface)] pl-8 pr-7 text-xs text-[var(--hub-ink)] focus:outline-none"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
-            >
-              <X className="h-3 w-3" />
-            </button>
+      <div className="min-h-0 flex-1 overflow-auto px-4 pb-3" aria-busy={loading}>
+        <details className="group mb-2 rounded-md border border-[var(--mt-border)] bg-[var(--mt-card-subtle)] text-xs">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 font-medium text-[var(--mt-muted)] hover:text-[var(--mt-ink)]">
+            <ChevronRight size={14} className="transition-transform group-open:rotate-90" />
+            {t("pulse.uptime.incidentsTitle")}
+            <span className="font-mono tabular-nums">{incidents?.length ?? "—"}</span>
+          </summary>
+          {incidents?.length ? (
+            <ol className="max-h-44 divide-y divide-[var(--mt-border)] overflow-auto border-t border-[var(--mt-border)]">
+              {incidents.map((incident) => (
+                <li key={incident.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5">
+                  <DesktopTag tone={incident.status === "resolved" ? "green" : "rose"}>
+                    {t(incident.status === "resolved" ? "pulse.uptime.resolved" : "pulse.uptime.ongoing")}
+                  </DesktopTag>
+                  <span className="font-medium">{incident.monitor_name}</span>
+                  <time dateTime={incident.started_at} className="font-mono text-[11px] tabular-nums text-[var(--mt-muted)]" title={incident.started_at}>
+                    {formatRelativeTime(incident.started_at)}
+                  </time>
+                  {incident.message && <span className="min-w-0 flex-1 truncate text-[var(--mt-muted)]" title={incident.message}>{incident.message}</span>}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="border-t border-[var(--mt-border)] px-3 py-2 text-[var(--mt-muted)]">
+              {incidents ? t("pulse.uptime.noIncidents") : loading ? t("pulse.uptime.connecting") : t("pulse.uptime.incidentsFailed", zh ? "无法加载事件" : "Incident history unavailable")}
+            </p>
           )}
-        </div>
+        </details>
+
+        {total === 0 && !loading ? (
+          <div className="flex max-w-md items-start gap-3 py-6">
+            <Activity size={18} className="shrink-0 text-[var(--mt-muted)]" />
+            <div>
+              <h2 className="text-sm font-semibold">{t("pulse.adminUptime.emptyTitle")}</h2>
+              <p className="mt-1 text-xs text-[var(--mt-muted)]">{t("pulse.adminUptime.emptyDesc")}</p>
+            </div>
+          </div>
+        ) : groupedMonitors.size === 0 && !loading ? (
+          <p className="py-6 text-xs text-[var(--mt-muted)]">{t("pulse.adminUptime.noMatches", zh ? "没有符合条件的监控项" : "No monitors match your filters")}</p>
+        ) : groupedMonitors.size > 0 && (
+          <div className="min-w-[55rem]">
+            <div className={`${columnLayout} border-b border-[var(--mt-border)] px-3 py-1.5 text-[11px] font-medium uppercase text-[var(--mt-muted)]`}>
+              <span>{t("pulse.adminUptime.colNameTarget")}</span>
+              <span>{t("pulse.adminUptime.colInterval")}</span>
+              <span>{t("pulse.adminUptime.colUptimeLatency")}</span>
+              <span>{t("pulse.adminUptime.colRecentBeats")}</span>
+              <span className="text-right">{t("pulse.adminUptime.colActions")}</span>
+            </div>
+            {[...groupedMonitors].map(([group, monitors]) => (
+              <section key={group} className="mb-2">
+                <DesktopGroupHeader title={group} count={monitors.length} collapsed={collapsed.has(group)} onToggle={() => toggleGroup(group)} />
+                {!collapsed.has(group) && (
+                  <div className="space-y-1">
+                    {monitors.map((mon) => {
+                      const status = monitorStatus(mon);
+                      const tone = status === "up" ? "green" : status === "down" ? "rose" : "amber";
+                      const statusLabel = status === "pending" ? t("pulse.adminUptime.pending", zh ? "待检测" : "Pending") :
+                        status === "up" ? t("pulse.adminUptime.up", zh ? "在线" : "Up") :
+                        t(status === "down" ? "pulse.adminUptime.statDown" : "pulse.adminUptime.statPaused");
+                      return (
+                        <DesktopAccentRow
+                          key={mon.id}
+                          tone={tone}
+                          selected={selectedMonitor === mon.id}
+                          onClick={() => setSelectedMonitor(mon.id)}
+                          onContextMenu={(event) => {
+                            setSelectedMonitor(mon.id);
+                            openContextMenu(event, monitorActions(mon));
+                          }}
+                          className="min-h-11 cursor-default px-3 py-1"
+                        >
+                          <div className={`${columnLayout} w-full`}>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-[13px] font-semibold" title={mon.name}>{mon.name}</span>
+                                <DesktopTag className="shrink-0 font-mono uppercase">{mon.type}</DesktopTag>
+                                {mon.source === "kuma" && <DesktopTag tone="blue" className="shrink-0">Kuma</DesktopTag>}
+                              </div>
+                              <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--mt-muted)]" title={mon.target}>{mon.target || "—"}</div>
+                            </div>
+                            <div className="font-mono text-[11px] tabular-nums text-[var(--mt-muted)]">{mon.interval_sec}s</div>
+                            <div className="min-w-0 whitespace-nowrap font-mono text-[11px] tabular-nums">
+                              <div className="flex gap-2">
+                                <span className="font-semibold">{mon.uptime_24h.toFixed(2)}%</span>
+                                <span className="text-[var(--mt-muted)]">{formatLatency(mon.last_latency_ms)}</span>
+                              </div>
+                              <div className="truncate text-[10px] text-[var(--mt-muted)]" title={mon.last_message || undefined}>{formatRelativeTime(mon.last_checked_at)}</div>
+                            </div>
+                            <HeartbeatStrip heartbeats={mon.heartbeats} slots={60} heightClass="h-3.5" />
+                            <div className="flex shrink-0 items-center justify-end gap-1" onClick={(event) => event.stopPropagation()}>
+                              <DesktopTag tone={tone} className="shrink-0">{statusLabel}</DesktopTag>
+                              <DesktopButton variant="ghost" size="xs" title={t("pulse.adminUptime.checkNowTitle")} aria-label={t("pulse.adminUptime.checkNowTitle")}
+                                disabled={busyActionId !== null}
+                                onClick={() => void handleCheckNow(mon.id)}
+                                className="px-1! opacity-100 pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                                <Play size={13} />
+                              </DesktopButton>
+                              <DesktopButton variant="ghost" size="xs" title={t("pulse.adminUptime.colActions")} aria-label={t("pulse.adminUptime.colActions")} aria-haspopup="menu"
+                                className="px-1!"
+                                onClick={(event) => {
+                                  setSelectedMonitor(mon.id);
+                                  openContextMenu(event, monitorActions(mon));
+                                }}>
+                                <Ellipsis size={14} />
+                              </DesktopButton>
+                            </div>
+                          </div>
+                        </DesktopAccentRow>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* Monitors Table */}
-      {filteredMonitors.length === 0 && !loading ? (
-        <HubEmptyState
-          icon={Activity}
-          title={t("pulse.adminUptime.emptyTitle")}
-          description={t("pulse.adminUptime.emptyDesc")}
-          action={
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 text-xs font-medium text-white dark:bg-zinc-100 dark:text-zinc-900"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t("pulse.adminUptime.createFirst")}</span>
-            </button>
-          }
-        />
-      ) : (
-        <HubCard className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-[var(--hub-border)] bg-[var(--hub-canvas)] text-[11px] font-medium text-[var(--hub-muted)]">
-                  <th className="px-4 py-2.5">{t("pulse.adminUptime.colNameTarget")}</th>
-                  <th className="px-4 py-2.5">{t("pulse.adminUptime.colTypeGroup")}</th>
-                  <th className="px-4 py-2.5">{t("pulse.adminUptime.colInterval")}</th>
-                  <th className="px-4 py-2.5">{t("pulse.adminUptime.colUptimeLatency")}</th>
-                  <th className="px-4 py-2.5 w-44">{t("pulse.adminUptime.colRecentBeats")}</th>
-                  <th className="px-4 py-2.5 text-right">{t("pulse.adminUptime.colActions")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--hub-border)]">
-                {filteredMonitors.map((mon) => {
-                  const StatusIcon = !mon.enabled
-                    ? PauseCircle
-                    : mon.status === 1
-                      ? CheckCircle2
-                      : mon.status === 0
-                        ? AlertCircle
-                        : AlertTriangle;
-                  const statusColor = !mon.enabled
-                    ? "text-zinc-400"
-                    : mon.status === 1
-                      ? "text-emerald-500"
-                      : mon.status === 0
-                        ? "text-rose-500"
-                        : "text-amber-500";
-                  const busy = busyActionId === mon.id;
-
-                  return (
-                    <tr
-                      key={mon.id}
-                      className={`transition-colors hover:bg-[var(--hub-canvas)]/60 ${
-                        !mon.enabled ? "opacity-60" : ""
-                      }`}
-                    >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <StatusIcon className={`h-4 w-4 shrink-0 ${statusColor}`} />
-                          <span className="font-medium text-[var(--hub-ink)]">
-                            {mon.name}
-                          </span>
-                          {mon.source === "kuma" && (
-                            <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300">
-                              Kuma
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-0.5 pl-6 font-mono text-[11px] text-[var(--hub-muted)]">
-                          {mon.target || "--"}
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <span className="rounded border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--hub-muted)]">
-                            {mon.type}
-                          </span>
-                          <span className="text-[var(--hub-muted)]">
-                            {mon.group || t("pulse.common.defaultGroup")}
-                          </span>
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3 whitespace-nowrap font-mono tabular-nums text-[var(--hub-muted)]">
-                        {mon.interval_sec}s
-                      </td>
-
-                      <td className="px-4 py-3 whitespace-nowrap font-mono tabular-nums">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`font-semibold ${
-                              mon.uptime_24h >= 99
-                                ? "text-emerald-600 dark:text-emerald-400"
-                                : mon.uptime_24h >= 95
-                                  ? "text-amber-600 dark:text-amber-400"
-                                  : "text-rose-600 dark:text-rose-400"
-                            }`}
-                          >
-                            {mon.uptime_24h.toFixed(2)}%
-                          </span>
-                          <span className="text-[var(--hub-muted)]">
-                            {formatLatency(mon.last_latency_ms)}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 text-[10px] text-[var(--hub-muted)]">
-                          {formatRelativeTime(mon.last_checked_at)}
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3">
-                        <HeartbeatStrip
-                          heartbeats={mon.heartbeats}
-                          slots={24}
-                          heightClass="h-4"
-                        />
-                      </td>
-
-                      <td className="px-4 py-3 whitespace-nowrap text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleCheckNow(mon.id)}
-                            title={t("pulse.adminUptime.checkNowTitle")}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--hub-border)] bg-[var(--hub-surface)] px-2 py-1 text-[11px] font-medium text-[var(--hub-ink)] hover:bg-[var(--hub-canvas)] disabled:opacity-50"
-                          >
-                            <Play className="h-3 w-3 text-emerald-600" />
-                            <span>{t("pulse.adminUptime.checkNowShort")}</span>
-                          </button>
-
-                          {mon.source !== "kuma" && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleToggleEnabled(mon)}
-                                title={mon.enabled ? t("pulse.adminUptime.pauseTitle") : t("pulse.adminUptime.resumeTitle")}
-                                className="rounded-md p-1.5 text-[var(--hub-muted)] hover:bg-[var(--hub-canvas)] hover:text-[var(--hub-ink)] disabled:opacity-50"
-                              >
-                                {mon.enabled ? (
-                                  <Pause className="h-3.5 w-3.5" />
-                                ) : (
-                                  <Play className="h-3.5 w-3.5" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => openEditModal(mon)}
-                                title={t("pulse.common.edit")}
-                                className="rounded-md p-1.5 text-[var(--hub-muted)] hover:bg-[var(--hub-canvas)] hover:text-[var(--hub-ink)]"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          )}
-
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleDeleteMonitor(mon)}
-                            title={t("pulse.common.delete")}
-                            className="rounded-md p-1.5 text-[var(--hub-muted)] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </HubCard>
-      )}
+      <DesktopFooterStatus
+        left={<span className="truncate font-mono tabular-nums">
+          {t("pulse.adminUptime.statTotal")} {total} · {t("pulse.uptime.upCount", { count: statusCounts.up })} · {t("pulse.uptime.downCount", { count: statusCounts.down })} · {t("pulse.uptime.pausedCount", { count: statusCounts.paused })}
+        </span>}
+        right={<span className="whitespace-nowrap">{t("pulse.adminUptime.statUptime24h")} <b className="font-mono tabular-nums">{summary ? `${summary.overall_uptime.toFixed(2)}%` : "—"}</b></span>}
+      />
+      <DesktopContextMenu menu={menu} onClose={closeContextMenu} />
 
       {/* Create / Edit Monitor Modal */}
       {monitorModalOpen && (

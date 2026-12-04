@@ -1,5 +1,4 @@
 import { LiveDataProvider } from "@/contexts/LiveDataContext";
-import Footer from "../components/Footer";
 import TopHeaderShell from "../components/hub/TopHeaderShell";
 import { Outlet, useLocation } from "react-router-dom";
 import { motion } from "motion/react";
@@ -13,23 +12,25 @@ const InnerLayout = () => {
   const routeSection = location.pathname.split("/").filter(Boolean)[0] ?? "overview";
 
   return (
-    <div className="km-layout layout flex flex-col w-full min-h-screen bg-[var(--hub-canvas)] text-[var(--hub-ink)]">
+    <div className="mt-desktop-app km-layout layout flex h-screen w-screen flex-col overflow-hidden bg-[var(--mt-shell)] text-[var(--mt-ink)]">
       <TopHeaderShell />
 
-      <main className="km-main main-content flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 box-border">
-        <motion.div
-          key={routeSection}
-          initial={viewTransitionActive ? false : SURFACE_MOTION.route.initial}
-          animate={SURFACE_MOTION.route.animate}
-          transition={SURFACE_MOTION.route.transition}
-        >
-          <RevealBoundary>
-            <Outlet />
-          </RevealBoundary>
-        </motion.div>
-      </main>
-
-      <Footer />
+      <div className="mx-2 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-[var(--mt-border)] bg-[var(--mt-panel)]">
+        <main className="km-main main-content min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 box-border">
+          <div className="mx-auto w-full max-w-[1440px]">
+            <motion.div
+              key={routeSection}
+              initial={viewTransitionActive ? false : SURFACE_MOTION.route.initial}
+              animate={SURFACE_MOTION.route.animate}
+              transition={SURFACE_MOTION.route.transition}
+            >
+              <RevealBoundary>
+                <Outlet />
+              </RevealBoundary>
+            </motion.div>
+          </div>
+        </main>
+      </div>
     </div>
   );
 };

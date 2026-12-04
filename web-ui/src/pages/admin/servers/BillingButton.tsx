@@ -1,3 +1,4 @@
+import type { NodeDialogProps } from "./types";
 import React, { useState } from "react";
 import { useNodeDetails, type NodeDetail } from "@/contexts/NodeDetailsContext";
 import { Flex, TextField, Button, Dialog, IconButton } from "@radix-ui/themes";
@@ -9,10 +10,9 @@ import { SettingCardSwitch } from "@/components/admin/SettingCard";
 import { SelectOrInput } from "@/components/ui/select-or-input";
 import { saveClientBilling } from "./api";
 
-export default function BillingButton({ node }: { node: NodeDetail }) {
+export default function BillingButton({ node, open, setOpen }: { node: NodeDetail } & NodeDialogProps) {
   const { t } = useTranslation();
   const { refresh } = useNodeDetails();
-  const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [billingCycle, setBillingCycle] = React.useState<string>(
     node.billing_cycle.toString()
@@ -64,10 +64,12 @@ export default function BillingButton({ node }: { node: NodeDetail }) {
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger>
         <IconButton
+          size="1"
           variant="ghost"
           title={t("admin.nodeTable.billing", "账单")}
+          aria-label={t("admin.nodeTable.billing", "账单")}
         >
-          <CircleDollarSign size="18" />
+          <CircleDollarSign size="14" />
         </IconButton>
       </Dialog.Trigger>
       <Dialog.Content>

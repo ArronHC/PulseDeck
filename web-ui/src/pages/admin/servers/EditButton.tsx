@@ -1,3 +1,4 @@
+import type { NodeDialogProps } from "./types";
 import React, { useState } from "react";
 import { useNodeDetails, type NodeDetail } from "@/contexts/NodeDetailsContext";
 import { Flex, TextField, Button, Dialog, IconButton, TextArea } from "@radix-ui/themes";
@@ -8,9 +9,8 @@ import Tips from "@/components/ui/tips";
 import { SettingCardSwitch } from "@/components/admin/SettingCard";
 import { editClient } from "./api";
 
-export default function EditButton({ node }: { node: NodeDetail }) {
+export default function EditButton({ node, open, setOpen }: { node: NodeDetail } & NodeDialogProps) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
   const { refresh } = useNodeDetails();
   const nameRef = React.useRef<HTMLInputElement>(null);
   const groupRef = React.useRef<HTMLInputElement>(null);
@@ -49,10 +49,12 @@ export default function EditButton({ node }: { node: NodeDetail }) {
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger>
         <IconButton
+          size="1"
           variant="ghost"
           title={t("admin.nodeEdit.editInfo", "编辑信息")}
+          aria-label={t("admin.nodeEdit.editInfo", "编辑信息")}
         >
-          <Pencil size="18" />
+          <Pencil size="14" />
         </IconButton>
       </Dialog.Trigger>
       <Dialog.Content>
