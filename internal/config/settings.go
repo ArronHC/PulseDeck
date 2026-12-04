@@ -31,6 +31,7 @@ type Settings struct {
 	OAuthEnabled         bool   `json:"o_auth_enabled" default:"false"`
 	OAuthProvider        string `json:"o_auth_provider" default:"github"`
 	DisablePasswordLogin bool   `json:"disable_password_login" default:"false"`
+	LocalNoAuth          bool   `json:"local_no_auth" default:"true"` // 本地桌面模式下本机回环免登录（仅 localmode + 127.0.0.1/::1 生效）
 	// 自定义美化
 	CustomHead string `json:"custom_head" default:""`
 	CustomBody string `json:"custom_body" default:""`
@@ -68,6 +69,7 @@ const (
 	OAuthEnabledKey           = "o_auth_enabled"
 	OAuthProviderKey          = "o_auth_provider"
 	DisablePasswordLoginKey   = "disable_password_login"
+	LocalNoAuthKey            = "local_no_auth"
 	CustomHeadKey             = "custom_head"
 	CustomBodyKey             = "custom_body"
 

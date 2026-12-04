@@ -4,41 +4,74 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 
+	"github.com/komari-monitor/komari/cmd/flags"
+	"github.com/komari-monitor/komari/internal/localmode"
 	appserver "github.com/komari-monitor/komari/internal/server"
 	logger "github.com/komari-monitor/komari/utils/log"
 	frontendpublic "github.com/komari-monitor/komari/web/public"
-
-	"github.com/komari-monitor/komari/cmd/flags"
 	"github.com/spf13/cobra"
 )
 
 var ServerCmd = &cobra.Command{
 	Use:   "server",
-	Short: "Start the server",
-	Long:  `Start the server`,
+	Short: "Start the server (headless HTTP mode)",
+	Long:  `Start the PulseDeck HTTP server without launching a desktop GUI window.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		RunServer()
 	},
 }
 
 func init() {
-	// 从环境变量获取监听地址
-	listenAddr := GetEnv("KOMARI_LISTEN", "0.0.0.0:25774")
-	ServerCmd.PersistentFlags().StringVarP(&flags.Listen, "listen", "l", listenAddr, "监听地址 [env: KOMARI_LISTEN]")
 	RootCmd.AddCommand(ServerCmd)
 }
 
-// RunServer 按显式的生命周期阶段启动服务端。
-//
-// 具体各阶段的职责与顺序见 internal/server.App。这里只负责串联：
-// 任一初始化阶段失败即中止启动，避免在半初始化状态下对外提供服务。
-func RunServer() {
+func resolveLocalMode(defaultForDesktop bool) bool {
+	if flags.LocalMode {
+		return true
+	}
+	if envVal, set := localmode.EnvEnabled(); set {
+		return envVal
+	}
+	return defaultForDesktop
+}
+
+func resolveListenAddr() (addr string, explicit bool) {
+	if v := strings.TrimSpace(flags.Listen); v != "" {
+		return v, true
+	}
+	if v := strings.TrimSpace(os.Getenv("KOMARI_LISTEN")); v != "" {
+		return v, true
+	}
+	return localmode.DefaultListenAddr(), false
+}
+
+func applyWorkingDirectory(portableDefault bool) {
+	if wd := strings.TrimSpace(flags.WorkDir); wd != "" {
+		if err := os.MkdirAll(wd, 0755); err != nil {
+			logger.Fatalf("server", "create work-dir %q failed: %v", wd, err)
+		}
+		if err := os.Chdir(wd); err != nil {
+			logger.Fatalf("server", "chdir to work-dir %q failed: %v", wd, err)
+		}
+		return
+	}
+	if portableDefault {
+		if _, err := localmode.EnsurePortableWorkingDir(); err != nil {
+			logger.Warnf("server", "unable to switch working directory next to executable: %v", err)
+		}
+	}
+}
+
+// initReadyApp runs every startup lifecycle phase through BuildRouter.
+// It returns (nil, false) when a guide server exited cleanly without completion.
+func initReadyApp(listenAddr string) (*appserver.App, bool) {
 	if err := frontendpublic.PrepareDefaultDist(); err != nil {
 		logger.Fatalf("server", "prepare default frontend failed: %v", err)
 	}
 
-	app := appserver.New(appserver.Options{ListenAddr: flags.Listen})
+	app := appserver.New(appserver.Options{ListenAddr: listenAddr})
 	if err := app.Bootstrap(); err != nil {
 		_ = app.Shutdown()
 		logger.Fatalf("server", "server startup failed at %q: %v", "bootstrap", err)
@@ -55,6 +88,14 @@ func RunServer() {
 			_ = app.Shutdown()
 			logger.Fatalf("server", "server startup failed at %q: %v", "headless-first-run-install", err)
 		}
+		if !headlessDone && localmode.Enabled() {
+			localDone, err := app.TryLocalAutoInstall(context.Background())
+			if err != nil {
+				_ = app.Shutdown()
+				logger.Fatalf("server", "server startup failed at %q: %v", "local-auto-install", err)
+			}
+			headlessDone = localDone
+		}
 		if !headlessDone {
 			completed, err := app.RunInstallGuide()
 			if err != nil {
@@ -62,7 +103,7 @@ func RunServer() {
 				logger.Fatalf("server", "server startup failed at %q: %v", "run-first-run-install", err)
 			}
 			if !completed {
-				return
+				return nil, false
 			}
 		}
 	}
@@ -76,7 +117,7 @@ func RunServer() {
 				logger.Fatalf("server", "server startup failed at %q: %v", "database-migration-detection-recovery", recoveryErr)
 			}
 			if !completed {
-				return
+				return nil, false
 			}
 			continue
 		}
@@ -89,7 +130,7 @@ func RunServer() {
 			logger.Fatalf("server", "server startup failed at %q: %v", "run-database-migration", err)
 		}
 		if !completed {
-			return
+			return nil, false
 		}
 	}
 
@@ -102,7 +143,7 @@ func RunServer() {
 			logger.Fatalf("server", "server startup failed at %q: %v", "metric-store-recovery", recoveryErr)
 		}
 		if !completed {
-			return
+			return nil, false
 		}
 	}
 
@@ -123,6 +164,20 @@ func RunServer() {
 			_ = app.Shutdown()
 			logger.Fatalf("server", "server startup failed at %q: %v", s.name, err)
 		}
+	}
+	return app, true
+}
+
+// RunServer 按显式的生命周期阶段启动无界面服务端。
+func RunServer() {
+	isLocal := resolveLocalMode(false)
+	localmode.SetEnabled(isLocal)
+	applyWorkingDirectory(isLocal)
+
+	listenAddr, _ := resolveListenAddr()
+	app, ready := initReadyApp(listenAddr)
+	if !ready || app == nil {
+		return
 	}
 
 	if err := app.Run(); err != nil {

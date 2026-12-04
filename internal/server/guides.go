@@ -27,6 +27,12 @@ func (a *App) TryHeadlessInstall(ctx context.Context) (bool, error) {
 	return installweb.CompleteFromEnv(ctx, dbcore.GetDBInstance())
 }
 
+// TryLocalAutoInstall automatically completes first-run setup for local desktop
+// deployments so users do not need to go through the cloud installation wizard.
+func (a *App) TryLocalAutoInstall(ctx context.Context) (bool, error) {
+	return installweb.CompleteForLocal(ctx, dbcore.GetDBInstance())
+}
+
 type DatabaseMigrationRequirement struct {
 	mode    migrationweb.Mode
 	summary migrations.LegacyMonitoringSummary

@@ -2299,6 +2299,8 @@
     "settings_saved": "Settings Saved",
     "sign_on": {
       "disable_password": "Disable password login",
+      "local_no_auth": "Local Loopback Auto Sign-In (127.0.0.1 only)",
+      "local_no_auth_description": "Applies only in local/desktop mode (--local) for real loopback connections; LAN/remote access always requires authentication.",
       "title": "Sign-On"
     },
     "site": {

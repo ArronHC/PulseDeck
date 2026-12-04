@@ -107,6 +107,15 @@ jobs:
       - name: Install Zig cross-compiler toolchain
         uses: ./.github/actions/setup-zig
 
+      - name: Generate Windows icon & DPI manifest resource
+        if: matrix.goos == 'windows'
+        run: |
+          go run github.com/akavel/rsrc@v0.10.2 \
+            -arch "${{ matrix.goarch }}" \
+            -ico web-ui/public/favicon.ico \
+            -manifest assets/windows/pulsedeck.manifest \
+            -o "rsrc_windows_${{ matrix.goarch }}.syso"
+
       - name: Build binary
         env:
           GOOS: ${{ matrix.goos }}
@@ -122,14 +131,68 @@ jobs:
           fi
           VERSION="${{ github.event.release.tag_name }}"
           VERSION_HASH="${{ github.sha }}" # Use commit SHA for hash
-          LDFLAGS="-s -w -buildid= -extldflags=-Wl,--gc-sections,--strip-all -X github.com/komari-monitor/komari/utils.CurrentVersion=${VERSION} -X github.com/komari-monitor/komari/utils.VersionHash=${VERSION_HASH}"
+          GUI_FLAG=""
+          EXTLDFLAGS="-Wl,--gc-sections,--strip-all"
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            GUI_FLAG="-H=windowsgui"
+            EXTLDFLAGS="-Wl,--subsystem,windows,--gc-sections,--strip-all"
+          fi
+          LDFLAGS="${GUI_FLAG} -s -w -buildid= -extldflags=${EXTLDFLAGS} -X github.com/komari-monitor/komari/utils.CurrentVersion=${VERSION} -X github.com/komari-monitor/komari/utils.VersionHash=${VERSION_HASH}"
           go build -trimpath -tags "nomsgpack sqlite_omit_load_extension" -ldflags="$LDFLAGS" -o "$BINARY_NAME"
+
+      - name: Install NSIS for Windows setup installer
+        if: matrix.goos == 'windows'
+        run: sudo apt-get update && sudo apt-get install -y nsis
+
+      - name: Package Windows portable bundle & Setup installer (with mihomo.exe)
+        if: matrix.goos == 'windows'
+        env:
+          MIHOMO_VERSION: v1.19.12
+          VERSION: ${{ github.event.release.tag_name }}
+        run: |
+          case "${{ matrix.goarch }}" in
+            amd64) MIHOMO_ARCH="amd64-compatible" ;;
+            arm64) MIHOMO_ARCH="arm64" ;;
+            386)   MIHOMO_ARCH="386" ;;
+            *)     exit 0 ;;
+          esac
+          STAGE_DIR="$(mktemp -d)"
+          PKG_DIR="${STAGE_DIR}/PulseDeck"
+          mkdir -p "${PKG_DIR}/bin" "${PKG_DIR}/licenses/mihomo"
+          cp "pulsedeck-windows-${{ matrix.goarch }}.exe" "${PKG_DIR}/PulseDeck.exe"
+          cp LICENSE NOTICE "${PKG_DIR}/"
+          curl -fsSL "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/mihomo-windows-${MIHOMO_ARCH}-${MIHOMO_VERSION}.zip" -o "${STAGE_DIR}/mihomo.zip"
+          unzip -qo "${STAGE_DIR}/mihomo.zip" -d "${STAGE_DIR}/mihomo_extract"
+          MIHOMO_BIN="$(find "${STAGE_DIR}/mihomo_extract" -maxdepth 2 -type f -iname 'mihomo*.exe' | head -n 1)"
+          cp "${MIHOMO_BIN}" "${PKG_DIR}/bin/mihomo.exe"
+          curl -fsSL "https://raw.githubusercontent.com/MetaCubeX/mihomo/${MIHOMO_VERSION}/LICENSE" -o "${PKG_DIR}/licenses/mihomo/LICENSE"
+          cat > "${PKG_DIR}/licenses/mihomo/SOURCE.txt" <<EOF
+          Component: MetaCubeX/mihomo (${MIHOMO_VERSION}, windows-${MIHOMO_ARCH})
+          Bundled Binary: bin/mihomo.exe (unmodified upstream release binary)
+          License: GNU General Public License v3.0 (GPL-3.0)
+          Full License Text: licenses/mihomo/LICENSE
+          Upstream Repository: https://github.com/MetaCubeX/mihomo
+          Exact Tag Tree:      https://github.com/MetaCubeX/mihomo/tree/${MIHOMO_VERSION}
+          Source Archive:      https://github.com/MetaCubeX/mihomo/archive/refs/tags/${MIHOMO_VERSION}.tar.gz
+          EOF
+          (cd "${STAGE_DIR}" && zip -qr "${GITHUB_WORKSPACE}/PulseDeck-windows-${{ matrix.goarch }}-portable.zip" PulseDeck)
+          makensis -V2 \
+            "-DAPP_VERSION=${VERSION}" \
+            "-DAPP_ARCH=${{ matrix.goarch }}" \
+            "-DSTAGE_DIR=${PKG_DIR}" \
+            "-DICON_FILE=${GITHUB_WORKSPACE}/web-ui/public/favicon.ico" \
+            "-DOUT_FILE=${GITHUB_WORKSPACE}/PulseDeck-Setup-${VERSION}-windows-${{ matrix.goarch }}.exe" \
+            "${GITHUB_WORKSPACE}/scripts/installer/pulsedeck.nsi"
+          rm -rf "${STAGE_DIR}"
 
       - name: Upload binary as artifact
         uses: actions/upload-artifact@v4
         with:
           name: pulsedeck-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: pulsedeck-${{ matrix.goos }}-${{ matrix.goarch }}*
+          path: |
+            pulsedeck-${{ matrix.goos }}-${{ matrix.goarch }}*
+            PulseDeck-windows-${{ matrix.goarch }}-portable.zip
+            PulseDeck-Setup-*-windows-${{ matrix.goarch }}.exe
 
       - name: Upload binary to release
         env:
@@ -141,7 +204,14 @@ jobs:
             BINARY_NAME=${BINARY_NAME}.exe
           fi
           # Upload the binary as a release asset using GitHub CLI
-          gh release upload ${{ github.event.release.tag_name }} $BINARY_NAME --repo ${{ github.repository }}
+          gh release upload ${{ github.event.release.tag_name }} $BINARY_NAME --repo ${{ github.repository }} --clobber
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            for asset in "PulseDeck-windows-${{ matrix.goarch }}-portable.zip" PulseDeck-Setup-*-windows-${{ matrix.goarch }}.exe; do
+              if [ -f "$asset" ]; then
+                gh release upload ${{ github.event.release.tag_name }} "$asset" --repo ${{ github.repository }} --clobber
+              fi
+            done
+          fi
         shell: bash
 
   build-and-push-docker:

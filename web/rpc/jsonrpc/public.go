@@ -11,6 +11,7 @@ import (
 	"github.com/komari-monitor/komari/database/models"
 	"github.com/komari-monitor/komari/database/records"
 	"github.com/komari-monitor/komari/database/tasks"
+	"github.com/komari-monitor/komari/internal/localmode"
 	"github.com/komari-monitor/komari/internal/metricstore"
 	"github.com/komari-monitor/komari/pkg/rpc"
 	"github.com/komari-monitor/komari/utils"
@@ -89,19 +90,25 @@ func publicGetVersion(_ context.Context, _ *rpc.JsonRpcRequest) (any, *rpc.JsonR
 
 // publicGetMe 返回当前用户信息；未登录时返回 Guest 占位，保持原 /api/me 的扁平形状。
 func publicGetMe(ctx context.Context, _ *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
-	guest := map[string]any{"username": "Guest", "logged_in": false}
+	guest := map[string]any{
+		"username":   "Guest",
+		"logged_in":  false,
+		"local_mode": localmode.Enabled(),
+	}
 	meta := rpc.MetaFromContext(ctx)
 	if meta == nil || meta.User == nil {
 		return guest, nil
 	}
 	u := meta.User
 	return map[string]any{
-		"username":    u.Username,
-		"logged_in":   true,
-		"uuid":        u.UUID,
-		"sso_type":    u.SSOType,
-		"sso_id":      u.SSOID,
-		"2fa_enabled": u.TwoFactor != "",
+		"username":        u.Username,
+		"logged_in":       true,
+		"uuid":            u.UUID,
+		"sso_type":        u.SSOType,
+		"sso_id":          u.SSOID,
+		"2fa_enabled":     u.TwoFactor != "",
+		"local_mode":      localmode.Enabled(),
+		"local_auto_auth": localmode.Enabled() && meta.SessionToken == "",
 	}, nil
 }
 

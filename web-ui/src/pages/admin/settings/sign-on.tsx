@@ -99,6 +99,15 @@ export default function SignOnSettings() {
       <SettingCardsLoading loading={pageLoading}>
       <SettingCardLabel>{t("settings.sign_on.title")}</SettingCardLabel>
       <SettingCardSwitch
+        title={t("settings.sign_on.local_no_auth")}
+        description={t("settings.sign_on.local_no_auth_description")}
+        defaultChecked={settings.local_no_auth ?? true}
+        onChange={async (checked) => {
+          await saveSettings({ local_no_auth: checked }, t);
+        }}
+        className="km-setting-card"
+      />
+      <SettingCardSwitch
         title={t("settings.sign_on.disable_password")}
         defaultChecked={settings.disable_password_login}
         onChange={async (checked) => {

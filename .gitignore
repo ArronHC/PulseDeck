@@ -38,6 +38,7 @@ komari
 komari-hub
 pulsedeck
 /dist/
+rsrc_windows_*.syso
 .codex
 .gocache/
 /web/filemanager/data

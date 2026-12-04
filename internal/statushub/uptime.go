@@ -12,7 +12,6 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/komari-monitor/komari/database/models"
@@ -249,7 +248,7 @@ func (s *Service) check(ctx context.Context, m models.UptimeMonitor) (int, strin
 		case err == nil:
 			conn.Close()
 			return Up, "TCP connection established"
-		case m.Type == "ping" && errors.Is(err, syscall.ECONNREFUSED):
+		case m.Type == "ping" && isConnRefused(err):
 			return Up, "host reachable (TCP connection refused)"
 		default:
 			return Down, safeNetworkError(err)

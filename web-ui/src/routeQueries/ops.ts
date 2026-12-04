@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS: SettingsResponse = {
   geo_ip_provider: "",
   o_auth_provider: "",
   o_auth_enabled: false,
+  local_no_auth: true,
   ssrf_protection_enabled: false,
   custom_head: "",
   CreatedAt: "",

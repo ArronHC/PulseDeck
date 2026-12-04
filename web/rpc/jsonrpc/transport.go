@@ -170,6 +170,11 @@ func buildContextMeta(c *gin.Context) *rpc.ContextMeta {
 				meta.User = &user
 			}
 		}
+		if meta.User == nil && p.UserUUID != "" {
+			if user, err := accounts.GetUserByUUID(p.UserUUID); err == nil {
+				meta.User = &user
+			}
+		}
 	case rpc.PrincipalAgent:
 		meta.ClientUUID = p.ClientUUID
 		// 尝试提取 client token(用于某些 handler 需要原始 token 的场景)。

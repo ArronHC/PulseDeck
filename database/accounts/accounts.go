@@ -73,6 +73,12 @@ func GetUserByUUID(uuid string) (models.User, error) {
 	return user, dbcore.GetDBInstance().Where("uuid = ?", uuid).First(&user).Error
 }
 
+// GetFirstUser returns the primary local administrator account (oldest record).
+func GetFirstUser() (models.User, error) {
+	var user models.User
+	return user, dbcore.GetDBInstance().Order("created_at ASC, uuid ASC").First(&user).Error
+}
+
 // GetUserBySSO 通过 SSO 信息获取用户
 func GetUserBySSO(ssoID string) (models.User, error) {
 	db := dbcore.GetDBInstance()

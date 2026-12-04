@@ -19,7 +19,32 @@
 
 ## 快速部署与演示
 
-### Docker Compose 一键部署（默认 Full 版，开箱即用）
+### Windows 本地桌面版 EXE（推荐・轻量单文件・开箱即用）
+
+PulseDeck 原生支持作为 **Windows 独立桌面客户端**在本地运行：不依赖 Electron / Chromium，纯 Go 单 EXE 内嵌前端、SQLite 与轻量 Edge WebView2 独立窗口 + 系统托盘，订阅隐私完全留在本地，代理测速结果真实反映你的本机网络环境。
+
+- **Windows 安装包（`PulseDeck-Setup-*-windows-amd64.exe`，推荐）**：标准中文/英文安装向导（免管理员权限，默认安装到 `%LOCALAPPDATA%\Programs\PulseDeck`），内置 `PulseDeck.exe` + `bin/mihomo.exe`，自动创建桌面/开始菜单快捷方式，可选开机自启，卸载时自动询问是否保留本地数据。
+- **便携完整版（`PulseDeck-windows-amd64-portable.zip`）**：绿色免安装，解压后直接双击 `PulseDeck.exe`，同目录内置 `bin/mihomo.exe`，开箱即用支持真实代理测速、下载测速与 IPPure 检测（子进程无黑框）。
+- **单文件精简版（`pulsedeck-windows-amd64.exe`）**：仅单个独立 `.exe`，如需代理测速，把 `mihomo.exe` 或 `sing-box.exe` 放在 `.exe` 同级目录或 `bin/` 下即可自动识别。
+- **开箱体验**：
+  - 首次双击自动完成本地初始化，跳过繁琐安装向导，**仅本机 `127.0.0.1` 免登录直达管理后台**（可在「设置 → 登录」中随时关闭免登录开启密码保护）。
+  - 所有数据库（`./data`）和缓存（`./cache`）固定保存在 `PulseDeck.exe` 所在目录，方便 U 盘/文件夹整体迁移。
+  - 关闭窗口自动最小化到右下角系统托盘，支持单击恢复窗口、开机自启、在浏览器打开与一键打开数据目录。
+  - 也支持命令行模式：`PulseDeck.exe server --local`（无界面运行）、`PulseDeck.exe --listen 0.0.0.0:25774`（局域网访问，非本机请求强制要求密码登录）。
+
+**自行编译 Windows EXE：**
+
+```powershell
+# Windows 本机（需 Go 1.25+、Node.js 22+、MinGW/Zig）
+.\scripts\build-windows.ps1
+```
+
+```bash
+# Linux/macOS 交叉编译（需 Zig 或 mingw-w64）
+./scripts/build-windows.sh
+```
+
+### Docker Compose 一键部署（可选・服务端部署）
 
 ```bash
 git clone https://github.com/ArronHC/PulseDeck.git

@@ -19,7 +19,32 @@
 
 ## Quick Deploy & Demo
 
-### 1-Command Docker Compose (Full Edition — Ready Out of the Box)
+### Windows Native Desktop EXE (Recommended — Lightweight Single Binary)
+
+PulseDeck runs natively as a **standalone Windows desktop application** without Electron or Chromium. A single Go binary bundles the React UI, SQLite, a lightweight native Edge WebView2 window, and a Win32 system tray so subscription credentials stay local and speedtests reflect your real local network.
+
+- **Windows Setup Installer (`PulseDeck-Setup-*-windows-amd64.exe`, Recommended)**: Native bilingual setup wizard (no admin UAC required, installs per-user into `%LOCALAPPDATA%\Programs\PulseDeck`), bundles `PulseDeck.exe` + `bin/mihomo.exe`, creates Desktop/Start Menu shortcuts, optional autostart, and clean uninstaller that preserves `./data` on request.
+- **Portable Bundle (`PulseDeck-windows-amd64-portable.zip`)**: Unzip and double-click `PulseDeck.exe`. Includes `bin/mihomo.exe` for out-of-the-box real proxy speedtests and IPPure checks (with hidden console windows).
+- **Standalone EXE (`pulsedeck-windows-amd64.exe`)**: Single executable; drop `mihomo.exe` or `sing-box.exe` next to it or in `bin/` for auto-detection.
+- **Local-First Experience**:
+  - Auto-initializes on first launch, binds `127.0.0.1:25774` by default, and enables **loopback-only auto sign-in** (toggleable anytime under **Settings → Sign-On**).
+  - Portable storage: `./data` and `./cache` stay beside `PulseDeck.exe`.
+  - Closes to the Windows system tray (restore window, open in browser, open data folder, launch at startup, quit).
+  - Optional CLI flags: `PulseDeck.exe server --local` (headless), `PulseDeck.exe --listen 0.0.0.0:25774` (LAN access; non-loopback requests always require authentication).
+
+**Build Windows EXE from source:**
+
+```powershell
+# On Windows (Go 1.25+, Node.js 22+, MinGW/Zig)
+.\scripts\build-windows.ps1
+```
+
+```bash
+# Cross-compile from Linux/macOS (requires Zig or mingw-w64)
+./scripts/build-windows.sh
+```
+
+### 1-Command Docker Compose (Optional — Server Deployment)
 
 ```bash
 git clone https://github.com/ArronHC/PulseDeck.git

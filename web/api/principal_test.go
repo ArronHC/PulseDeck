@@ -13,6 +13,7 @@ import (
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
 	"github.com/komari-monitor/komari/internal/config"
+	"github.com/komari-monitor/komari/internal/localmode"
 	"github.com/komari-monitor/komari/pkg/rpc"
 )
 
@@ -362,5 +363,60 @@ func TestRequireRoleRejectsAndAllows(t *testing.T) {
 				t.Fatalf("status = %d, want %d", recorder.Code, tt.wantStatus)
 			}
 		})
+	}
+}
+
+func TestIdentifyPrincipalLocalLoopbackNoAuth(t *testing.T) {
+	resetIdentityState(t)
+	prevLocal := localmode.Enabled()
+	t.Cleanup(func() {
+		localmode.SetEnabled(prevLocal)
+		_ = config.Set(config.LocalNoAuthKey, true)
+	})
+
+	user, err := accounts.CreateAccount("local-admin", "Strong-password1")
+	if err != nil {
+		t.Fatalf("create account: %v", err)
+	}
+	if err := config.Set(config.LocalNoAuthKey, true); err != nil {
+		t.Fatalf("set local_no_auth: %v", err)
+	}
+
+	// 1. Server mode (localmode disabled) never auto-authenticates loopback requests.
+	localmode.SetEnabled(false)
+	c := newIdentityRequest(t, func(r *http.Request) {
+		r.RemoteAddr = "127.0.0.1:51234"
+	})
+	if p := IdentifyPrincipal(c); p.Type != rpc.PrincipalAnonymous {
+		t.Fatalf("server mode loopback principal = %v, want anonymous", p.Type)
+	}
+
+	// 2. Local mode auto-authenticates real loopback requests.
+	localmode.SetEnabled(true)
+	c = newIdentityRequest(t, func(r *http.Request) {
+		r.RemoteAddr = "127.0.0.1:51234"
+	})
+	if p := IdentifyPrincipal(c); p.Type != rpc.PrincipalUser || p.UserUUID != user.UUID {
+		t.Fatalf("local loopback principal = (%v, %q), want user %q", p.Type, p.UserUUID, user.UUID)
+	}
+
+	// 3. Non-loopback remote address is rejected even with spoofed X-Forwarded-For.
+	c = newIdentityRequest(t, func(r *http.Request) {
+		r.RemoteAddr = "192.168.1.50:51234"
+		r.Header.Set("X-Forwarded-For", "127.0.0.1")
+	})
+	if p := IdentifyPrincipal(c); p.Type != rpc.PrincipalAnonymous {
+		t.Fatalf("non-loopback principal = %v, want anonymous", p.Type)
+	}
+
+	// 4. Disabling local_no_auth forces login even for loopback requests.
+	if err := config.Set(config.LocalNoAuthKey, false); err != nil {
+		t.Fatalf("disable local_no_auth: %v", err)
+	}
+	c = newIdentityRequest(t, func(r *http.Request) {
+		r.RemoteAddr = "127.0.0.1:51234"
+	})
+	if p := IdentifyPrincipal(c); p.Type != rpc.PrincipalAnonymous {
+		t.Fatalf("disabled local_no_auth principal = %v, want anonymous", p.Type)
 	}
 }

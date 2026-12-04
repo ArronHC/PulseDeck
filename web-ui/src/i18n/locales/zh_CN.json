@@ -2299,6 +2299,8 @@
     "settings_saved": "设置已保存",
     "sign_on": {
       "disable_password": "禁止密码登录",
+      "local_no_auth": "本地模式免登录（仅 127.0.0.1）",
+      "local_no_auth_description": "仅在桌面/本地模式（--local）且来自本机回环地址时生效；关闭或从局域网访问时仍需密码登录。",
       "title": "登录"
     },
     "site": {

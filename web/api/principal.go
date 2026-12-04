@@ -9,6 +9,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/komari-monitor/komari/database/accounts"
 	"github.com/komari-monitor/komari/database/clients"
+	"github.com/komari-monitor/komari/internal/config"
+	"github.com/komari-monitor/komari/internal/localmode"
 	"github.com/komari-monitor/komari/pkg/rpc"
 )
 
@@ -16,7 +18,7 @@ import (
 const principalContextKey = "principal"
 
 // IdentifyPrincipal 识别当前请求的调用主体。不写入任何状态,可安全多次调用。
-// 识别优先级与历史 IdentityMiddleware 一致:API Key > Session > Client Token > 匿名。
+// 识别优先级与历史 IdentityMiddleware 一致:API Key > Session > Client Token > 本地回环免登录 > 匿名。
 func IdentifyPrincipal(c *gin.Context) *rpc.Principal {
 	// 1. API Key(Authorization: Bearer <key>)
 	if isApiKeyValid(c.GetHeader("Authorization")) {
@@ -37,8 +39,26 @@ func IdentifyPrincipal(c *gin.Context) *rpc.Principal {
 		}
 	}
 
-	// 4. 匿名访客
+	// 4. 本地桌面模式下的本机回环免登录（严格校验 TCP RemoteAddr，不信任转发头）
+	if isLocalNoAuthRequest(c) {
+		if user, err := accounts.GetFirstUser(); err == nil && user.UUID != "" {
+			return rpc.NewUserPrincipal(user.UUID)
+		}
+	}
+
+	// 5. 匿名访客
 	return rpc.NewAnonymousPrincipal()
+}
+
+func isLocalNoAuthRequest(c *gin.Context) bool {
+	if !localmode.Enabled() || c == nil || c.Request == nil {
+		return false
+	}
+	if !localmode.IsLoopbackRemoteAddr(c.Request.RemoteAddr) {
+		return false
+	}
+	allow, err := config.GetAs[bool](config.LocalNoAuthKey, true)
+	return err == nil && allow
 }
 
 // SetPrincipal 将已识别的主体写入 gin.Context,供下游(RPC 边界等)复用。

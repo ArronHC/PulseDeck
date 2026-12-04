@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -112,6 +114,58 @@ func (a *App) BuildRouter() error {
 	a.reload.Start()
 	a.engine = r
 	return nil
+}
+
+// StartHTTP starts the HTTP listener without blocking so a native desktop UI
+// loop can own the main OS thread. When allowPortFallback is true and the
+// requested loopback port is busy, it probes up to 20 consecutive ports before
+// falling back to an OS-assigned ephemeral loopback port.
+func (a *App) StartHTTP(allowPortFallback bool) (string, <-chan error, error) {
+	ln, actualAddr, err := listenWithOptionalFallback(a.listenAddr, allowPortFallback)
+	if err != nil {
+		a.onFatal(err)
+		return "", nil, fmt.Errorf("listen %s: %w", a.listenAddr, err)
+	}
+	a.listenAddr = actualAddr
+	a.server = &http.Server{Addr: actualAddr, Handler: a.engine}
+	serverErr := make(chan error, 1)
+	logger.Infof("server", "Starting server on %s ...", actualAddr)
+	go func() {
+		if err := a.server.Serve(ln); err != nil && err != http.ErrServerClosed {
+			serverErr <- err
+		}
+	}()
+	return actualAddr, serverErr, nil
+}
+
+func listenWithOptionalFallback(addr string, allowFallback bool) (net.Listener, string, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err == nil {
+		return ln, ln.Addr().String(), nil
+	}
+	if !allowFallback {
+		return nil, "", err
+	}
+	host, portStr, splitErr := net.SplitHostPort(addr)
+	if splitErr != nil {
+		return nil, "", err
+	}
+	port, atoiErr := strconv.Atoi(portStr)
+	if atoiErr != nil || port <= 0 {
+		return nil, "", err
+	}
+	for offset := 1; offset <= 20; offset++ {
+		candidate := net.JoinHostPort(host, strconv.Itoa(port+offset))
+		if fallbackLn, fallbackErr := net.Listen("tcp", candidate); fallbackErr == nil {
+			logger.Warnf("server", "Preferred port %s is busy; bound to %s instead", addr, fallbackLn.Addr().String())
+			return fallbackLn, fallbackLn.Addr().String(), nil
+		}
+	}
+	if fallbackLn, fallbackErr := net.Listen("tcp", net.JoinHostPort(host, "0")); fallbackErr == nil {
+		logger.Warnf("server", "Preferred ports near %s are busy; bound to %s instead", addr, fallbackLn.Addr().String())
+		return fallbackLn, fallbackLn.Addr().String(), nil
+	}
+	return nil, "", err
 }
 
 // Run starts the normal HTTP server and blocks until shutdown or fatal error.

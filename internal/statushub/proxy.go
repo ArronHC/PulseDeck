@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ import (
 	"github.com/komari-monitor/komari/database/models"
 )
 
-var errProxyCore = errors.New("no proxy core found; install mihomo or sing-box on the server PATH")
+var errProxyCore = errors.New("no proxy core found; install mihomo or sing-box (place next to PulseDeck, inside ./bin, or on PATH)")
 
 var proxyCoreNames = [...]string{"mihomo", "sing-box"}
 
@@ -29,12 +30,82 @@ type ProxyCapabilities struct {
 func (s *Service) ProxyCapabilities() ProxyCapabilities {
 	capabilities := ProxyCapabilities{ProxyCores: []string{}}
 	for _, name := range proxyCoreNames {
-		if _, err := exec.LookPath(name); err == nil {
+		if _, err := findProxyCore(name); err == nil {
 			capabilities.ProxyCores = append(capabilities.ProxyCores, name)
 		}
 	}
 	capabilities.HasProxyCore = len(capabilities.ProxyCores) > 0
 	return capabilities
+}
+
+func findProxyCore(name string) (string, error) {
+	fileName := name
+	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(fileName), ".exe") {
+		fileName += ".exe"
+	}
+
+	// 1. Optional explicit override via environment variable.
+	if override := strings.TrimSpace(os.Getenv("PULSEDECK_PROXY_CORE")); override != "" {
+		if info, err := os.Stat(override); err == nil {
+			if info.IsDir() {
+				candidate := filepath.Join(override, fileName)
+				if isExecutableFile(candidate) {
+					return candidate, nil
+				}
+			} else if strings.Contains(strings.ToLower(filepath.Base(override)), strings.ToLower(name)) {
+				return override, nil
+			}
+		}
+	}
+
+	// 2. Portable directories relative to the executable and current working directory.
+	var searchDirs []string
+	if exePath, err := os.Executable(); err == nil && exePath != "" {
+		if resolved, err := filepath.EvalSymlinks(exePath); err == nil && resolved != "" {
+			exePath = resolved
+		}
+		exeDir := filepath.Dir(exePath)
+		searchDirs = append(searchDirs,
+			exeDir,
+			filepath.Join(exeDir, "bin"),
+			filepath.Join(exeDir, "core"),
+			filepath.Join(exeDir, "data", "bin"),
+		)
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "" {
+		searchDirs = append(searchDirs,
+			wd,
+			filepath.Join(wd, "bin"),
+			filepath.Join(wd, "core"),
+			filepath.Join(wd, "data", "bin"),
+		)
+	}
+	seen := make(map[string]struct{}, len(searchDirs))
+	for _, dir := range searchDirs {
+		cleanDir := filepath.Clean(dir)
+		if _, ok := seen[cleanDir]; ok {
+			continue
+		}
+		seen[cleanDir] = struct{}{}
+		candidate := filepath.Join(cleanDir, fileName)
+		if isExecutableFile(candidate) {
+			return candidate, nil
+		}
+	}
+
+	// 3. System PATH fallback.
+	return exec.LookPath(name)
+}
+
+func isExecutableFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return info.Mode()&0111 != 0
 }
 
 func proxyURL(raw string) (*url.URL, error) {
@@ -128,7 +199,7 @@ func startCore(ctx context.Context, n models.SubNode) (*url.URL, func(), error) 
 	}
 	installed, supported := false, false
 	for _, name := range names {
-		path, err := exec.LookPath(name)
+		path, err := findProxyCore(name)
 		if err != nil {
 			continue
 		}
@@ -187,6 +258,7 @@ func runCore(ctx context.Context, name, path string, outbound map[string]any) (*
 
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = dir
+	configureProxyCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		cleanup()
 		return nil, nil, err

@@ -15,6 +15,7 @@ export interface SettingsResponse {
   geo_ip_provider: string;
   o_auth_provider: string;
   o_auth_enabled: boolean;
+  local_no_auth?: boolean;
   ssrf_protection_enabled: boolean;
   custom_head: string;
   metric_rollup_minute_retention_minutes?: number;

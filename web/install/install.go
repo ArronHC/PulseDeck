@@ -2,6 +2,8 @@ package install
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -104,6 +106,42 @@ func CompleteFromEnv(ctx context.Context, db *gorm.DB) (bool, error) {
 		return false, fmt.Errorf("headless install failed to persist settings: %w", err)
 	}
 	logger.Infof("install", "Headless first-run installation completed for admin user %q", req.Username)
+	return true, nil
+}
+
+// CompleteForLocal automatically initializes a local desktop/portable instance
+// on first launch so the user lands directly in PulseDeck without running
+// through the multi-step cloud setup wizard. A strong random initial password
+// is generated in case remote/LAN login is enabled later.
+func CompleteForLocal(ctx context.Context, db *gorm.DB) (bool, error) {
+	var raw [12]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return false, fmt.Errorf("generate local admin password: %w", err)
+	}
+	password := "Pd1" + hex.EncodeToString(raw[:])
+
+	metricDSN := strings.TrimSpace(os.Getenv(EnvMetricDSN))
+	if metricDSN == "" {
+		metricDSN = defaultMetricDSN
+	}
+	cfg, err := metricConfig(metricDSN)
+	if err != nil {
+		return false, fmt.Errorf("local install metric DSN invalid: %w", err)
+	}
+	req := completeRequest{
+		Username:    "admin",
+		Password:    password,
+		Sitename:    appconfig.DefaultSitename,
+		Description: appconfig.DefaultDescription,
+		MetricDSN:   metricDSN,
+		PrivateSite: false,
+	}
+	ctrl := NewController(db)
+	if err := ctrl.createAccountAndSettings(ctx, &req, cfg, nil); err != nil {
+		return false, fmt.Errorf("local install failed to persist settings: %w", err)
+	}
+	_ = appconfig.SetManyWithDB(db, map[string]any{appconfig.LocalNoAuthKey: true})
+	logger.Infof("install", "Local mode first-run initialization completed automatically (admin user %q, local loopback no-auth enabled)", req.Username)
 	return true, nil
 }
 

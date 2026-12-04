@@ -9,6 +9,8 @@ type Account = {
   username: string;
   uuid: string;
   "2fa_enabled": boolean;
+  local_mode?: boolean;
+  local_auto_auth?: boolean;
 };
 
 // Context
