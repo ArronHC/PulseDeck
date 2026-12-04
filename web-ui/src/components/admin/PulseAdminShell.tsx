@@ -1,17 +1,17 @@
 import React, { useContext, useEffect, useState, type ReactNode } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
   Bell,
-  Compass,
-  ExternalLink,
+  Copy,
   FileText,
   Globe,
   Languages,
   LayoutDashboard,
   LogOut,
   Menu,
+  Minus,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -20,6 +20,7 @@ import {
   Search,
   Server,
   Settings,
+  Square,
   Sun,
   TerminalSquare,
   X,
@@ -34,6 +35,7 @@ import { RevealBoundary } from "@/components/motion/reveal";
 import { PulseLogoMark } from "@/components/hub/PulseLogoMark";
 import { DesktopCommandPalette } from "@/components/desktop/DesktopCommandPalette";
 import { fetchSubscriptionCapabilities } from "@/lib/hubApi";
+import { getDesktopAPI, type ResizeEdge } from "@/lib/desktopBridge";
 
 interface NavItem {
   key: string;
@@ -44,68 +46,89 @@ interface NavItem {
   match?: (pathname: string) => boolean;
 }
 
-const PRIMARY_NAV: NavItem[] = [
+interface NavGroup {
+  id: string;
+  labelZh: string;
+  labelEn: string;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
   {
-    key: "overview",
-    labelKey: "pulse.adminShell.itemOverview",
-    to: "/admin/overview",
-    icon: LayoutDashboard,
-    shortcut: "Ctrl+1",
-    match: (p) => p === "/admin/overview" || p === "/admin",
+    id: "workspace",
+    labelZh: "工作台",
+    labelEn: "WORKSPACE",
+    items: [
+      {
+        key: "overview",
+        labelKey: "pulse.adminShell.itemOverview",
+        to: "/admin/overview",
+        icon: LayoutDashboard,
+        shortcut: "Ctrl+1",
+        match: (p) => p === "/admin/overview" || p === "/admin",
+      },
+      {
+        key: "subscriptions",
+        labelKey: "pulse.adminShell.itemSubscriptions",
+        to: "/admin/subscriptions",
+        icon: Globe,
+        shortcut: "Ctrl+2",
+        match: (p) => p.startsWith("/admin/subscriptions"),
+      },
+      {
+        key: "uptime",
+        labelKey: "pulse.adminShell.itemUptime",
+        to: "/admin/uptime",
+        icon: Activity,
+        shortcut: "Ctrl+3",
+        match: (p) => p.startsWith("/admin/uptime"),
+      },
+      {
+        key: "servers",
+        labelKey: "pulse.adminShell.itemServers",
+        to: "/admin/servers",
+        icon: Server,
+        shortcut: "Ctrl+4",
+        match: (p) => p.startsWith("/admin/servers"),
+      },
+    ],
   },
   {
-    key: "servers",
-    labelKey: "pulse.adminShell.itemServers",
-    to: "/admin/servers",
-    icon: Server,
-    shortcut: "Ctrl+2",
-    match: (p) => p.startsWith("/admin/servers"),
-  },
-  {
-    key: "uptime",
-    labelKey: "pulse.adminShell.itemUptime",
-    to: "/admin/uptime",
-    icon: Activity,
-    shortcut: "Ctrl+3",
-    match: (p) => p.startsWith("/admin/uptime"),
-  },
-  {
-    key: "subscriptions",
-    labelKey: "pulse.adminShell.itemSubscriptions",
-    to: "/admin/subscriptions",
-    icon: Globe,
-    shortcut: "Ctrl+4",
-    match: (p) => p.startsWith("/admin/subscriptions"),
-  },
-  {
-    key: "ping",
-    labelKey: "pulse.adminShell.itemPing",
-    to: "/admin/ping",
-    icon: Radio,
-    shortcut: "Ctrl+5",
-    match: (p) => p.startsWith("/admin/ping"),
-  },
-  {
-    key: "exec",
-    labelKey: "pulse.adminShell.itemExec",
-    to: "/admin/exec",
-    icon: TerminalSquare,
-    match: (p) => p.startsWith("/admin/exec"),
-  },
-  {
-    key: "notification",
-    labelKey: "pulse.adminShell.itemNotification",
-    to: "/admin/notification/channels",
-    icon: Bell,
-    shortcut: "Ctrl+6",
-    match: (p) => p.startsWith("/admin/notification"),
-  },
-  {
-    key: "logs",
-    labelKey: "pulse.adminShell.itemLogs",
-    to: "/admin/logs",
-    icon: FileText,
-    match: (p) => p.startsWith("/admin/logs"),
+    id: "ops",
+    labelZh: "运维工具",
+    labelEn: "OPERATIONS",
+    items: [
+      {
+        key: "ping",
+        labelKey: "pulse.adminShell.itemPing",
+        to: "/admin/ping",
+        icon: Radio,
+        shortcut: "Ctrl+5",
+        match: (p) => p.startsWith("/admin/ping"),
+      },
+      {
+        key: "exec",
+        labelKey: "pulse.adminShell.itemExec",
+        to: "/admin/exec",
+        icon: TerminalSquare,
+        match: (p) => p.startsWith("/admin/exec"),
+      },
+      {
+        key: "notification",
+        labelKey: "pulse.adminShell.itemNotification",
+        to: "/admin/notification/channels",
+        icon: Bell,
+        shortcut: "Ctrl+6",
+        match: (p) => p.startsWith("/admin/notification"),
+      },
+      {
+        key: "logs",
+        labelKey: "pulse.adminShell.itemLogs",
+        to: "/admin/logs",
+        icon: FileText,
+        match: (p) => p.startsWith("/admin/logs"),
+      },
+    ],
   },
 ];
 
@@ -131,6 +154,17 @@ const hasOwnStatusBar = (pathname: string) =>
 const isFullBleedWorkspace = (pathname: string) =>
   pathname.startsWith("/admin/settings") || hasOwnStatusBar(pathname);
 
+const RESIZE_HANDLES: Array<{ edge: ResizeEdge; className: string }> = [
+  { edge: "top", className: "top-0 right-2 left-2 h-[4px] cursor-ns-resize" },
+  { edge: "bottom", className: "right-2 bottom-0 left-2 h-[4px] cursor-ns-resize" },
+  { edge: "left", className: "top-2 bottom-2 left-0 w-[4px] cursor-ew-resize" },
+  { edge: "right", className: "top-2 right-0 bottom-2 w-[4px] cursor-ew-resize" },
+  { edge: "top-left", className: "top-0 left-0 h-[8px] w-[8px] cursor-nwse-resize" },
+  { edge: "top-right", className: "top-0 right-0 h-[8px] w-[8px] cursor-nesw-resize" },
+  { edge: "bottom-left", className: "bottom-0 left-0 h-[8px] w-[8px] cursor-nesw-resize" },
+  { edge: "bottom-right", className: "right-0 bottom-0 h-[8px] w-[8px] cursor-nwse-resize" },
+];
+
 export default function PulseAdminShell({ content }: { content: ReactNode }) {
   const { t, i18n } = useTranslation();
   const location = useLocation();
@@ -142,6 +176,8 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
   const isDark = resolvedAppearance === "dark";
   const isZh = i18n.language.toLowerCase().startsWith("zh");
 
+  const desktop = getDesktopAPI();
+  const [maximized, setMaximized] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -150,6 +186,17 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    const onWinState = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ maximized?: boolean }>).detail;
+      if (detail && typeof detail.maximized === "boolean") {
+        setMaximized(detail.maximized);
+      }
+    };
+    window.addEventListener("pulsedeck:window-state", onWinState);
+    return () => window.removeEventListener("pulsedeck:window-state", onWinState);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -163,7 +210,7 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
     };
   }, []);
 
-  // Motty keyboard-first global shortcuts
+  // Keyboard-first global shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -196,9 +243,9 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
       if (!e.shiftKey && !e.altKey) {
         const shortcutRoutes: Record<string, string> = {
           "1": "/admin/overview",
-          "2": "/admin/servers",
+          "2": "/admin/subscriptions",
           "3": "/admin/uptime",
-          "4": "/admin/subscriptions",
+          "4": "/admin/servers",
           "5": "/admin/ping",
           "6": "/admin/notification/channels",
         };
@@ -226,15 +273,6 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
   const isLocalAutoAuth = Boolean(account?.local_auto_auth);
   const isLocalMode = Boolean(account?.local_mode);
 
-  const openOnboardingGuide = () => {
-    if (location.pathname !== "/admin/overview") {
-      navigate("/admin/overview?guide=1");
-    } else {
-      window.dispatchEvent(new CustomEvent(PULSE_ONBOARDING_EVENT));
-    }
-  };
-
-  // Suppress browser context menu on non-editable desktop chrome to eliminate web feel
   const handleShellContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.defaultPrevented) return;
     const target = e.target as HTMLElement | null;
@@ -248,58 +286,72 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
     e.preventDefault();
   };
 
+  const handleTitlebarMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    if (!desktop || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, a, [data-no-drag]")) return;
+    if (e.detail === 2) {
+      desktop.toggleMaximize();
+      return;
+    }
+    desktop.startDrag();
+  };
+
   const renderSidebarNav = (collapsed: boolean) => (
-    <div className="flex h-full flex-col justify-between px-2 py-2">
-      <nav aria-label={t("pulse.adminShell.sidebarAria")} className="space-y-0.5">
-        {PRIMARY_NAV.map((item) => {
-          const active = item.match
-            ? item.match(location.pathname)
-            : location.pathname === item.to;
-          const Icon = item.icon;
-          const label = t(item.labelKey);
-          return (
-            <Link
-              key={item.key}
-              to={item.to}
-              title={collapsed ? `${label}${item.shortcut ? ` (${item.shortcut})` : ""}` : undefined}
-              className={`group flex h-8 items-center rounded-[7px] px-2.5 text-[13px] font-medium no-underline transition-colors ${
-                collapsed ? "justify-center px-0" : "gap-2.5"
-              } ${
-                active
-                  ? "bg-[var(--mt-sidebar-active)] text-[var(--mt-ink)]"
-                  : "text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
-              }`}
-            >
-              <Icon
-                className={`h-4 w-4 shrink-0 transition-colors ${
-                  active ? "text-[var(--mt-ink)]" : "text-[var(--mt-muted)] group-hover:text-[var(--mt-ink)]"
-                }`}
-              />
-              {!collapsed && <span className="truncate">{label}</span>}
-            </Link>
-          );
-        })}
+    <div className="flex h-full flex-col justify-between px-2 pt-1 pb-2.5">
+      <nav aria-label={t("pulse.adminShell.sidebarAria")} className="space-y-4">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.id} className="space-y-0.5">
+            {!collapsed && (
+              <div className="px-2.5 pb-1 text-[10px] font-semibold tracking-[0.08em] text-[var(--mt-subtle)] uppercase">
+                {isZh ? group.labelZh : group.labelEn}
+              </div>
+            )}
+            {group.items.map((item) => {
+              const active = item.match
+                ? item.match(location.pathname)
+                : location.pathname === item.to;
+              const Icon = item.icon;
+              const label = t(item.labelKey);
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => navigate(item.to)}
+                  title={collapsed ? `${label}${item.shortcut ? ` (${item.shortcut})` : ""}` : undefined}
+                  className={`group relative flex h-8 w-full items-center rounded-[7px] px-2.5 text-left text-[12.5px] font-medium transition-colors ${
+                    collapsed ? "justify-center px-0" : "gap-2.5"
+                  } ${
+                    active
+                      ? "bg-[var(--mt-sidebar-active)] text-[var(--mt-ink)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+                      : "text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
+                  }`}
+                >
+                  {active && !collapsed && (
+                    <span className="absolute top-1.5 bottom-1.5 left-0 w-[2.5px] rounded-r-full bg-emerald-500" />
+                  )}
+                  <Icon
+                    className={`h-[15px] w-[15px] shrink-0 transition-colors ${
+                      active
+                        ? "text-[var(--mt-ink)]"
+                        : "text-[var(--mt-muted)] group-hover:text-[var(--mt-ink)]"
+                    }`}
+                  />
+                  {!collapsed && <span className="truncate">{label}</span>}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
-      {/* Bottom fixed Motty-style utility links */}
-      <div className="space-y-0.5 border-t border-[var(--mt-border)] pt-2">
-        <Link
-          to="/"
-          title={collapsed ? (isZh ? "只读状态看板" : "Status View") : undefined}
-          className={`flex h-8 items-center rounded-[7px] px-2.5 text-[13px] font-medium text-[var(--mt-muted)] no-underline transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)] ${
-            collapsed ? "justify-center px-0" : "gap-2.5"
-          }`}
-        >
-          <ExternalLink className="h-4 w-4 shrink-0" />
-          {!collapsed && (
-            <span className="truncate">{isZh ? "状态总览页" : "Status View"}</span>
-          )}
-        </Link>
-
-        <Link
-          to="/admin/settings/site"
+      {/* Bottom anchored Settings & core indicator */}
+      <div className="space-y-1 border-t border-[var(--mt-border)] pt-2">
+        <button
+          type="button"
+          onClick={() => navigate("/admin/settings/site")}
           title={collapsed ? `${t("pulse.adminShell.itemSettings")} (Ctrl+,)` : undefined}
-          className={`flex h-8 items-center rounded-[7px] px-2.5 text-[13px] font-medium no-underline transition-colors ${
+          className={`flex h-8 w-full items-center rounded-[7px] px-2.5 text-left text-[12.5px] font-medium transition-colors ${
             collapsed ? "justify-center px-0" : "gap-2.5"
           } ${
             isSettingsGroup
@@ -307,33 +359,31 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
               : "text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
           }`}
         >
-          <Settings className="h-4 w-4 shrink-0" />
+          <Settings className="h-[15px] w-[15px] shrink-0" />
           {!collapsed && (
             <span className="truncate">{t("pulse.adminShell.itemSettings")}</span>
           )}
-        </Link>
+        </button>
 
         {!collapsed && (
-          <div className="mt-2 flex items-center justify-between rounded-[7px] bg-[var(--mt-panel)]/65 px-2.5 py-1.5 text-[11px] text-[var(--mt-muted)]">
+          <div className="flex items-center justify-between px-2.5 pt-1 text-[11px] text-[var(--mt-subtle)]">
             <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
               <span
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                   proxyCores.length > 0 ? "bg-emerald-500" : "bg-amber-500"
                 }`}
               />
-              <span className="truncate font-mono">
+              <span className="truncate font-mono text-[var(--mt-muted)]">
                 {proxyCores.length > 0
-                  ? `${proxyCores[0]} ready`
+                  ? proxyCores[0]
                   : isZh
                     ? "无代理核心"
-                    : "no proxy core"}
+                    : "no core"}
               </span>
             </span>
-            {isLocalMode && (
-              <span className="shrink-0 font-mono text-[10px] text-[var(--mt-subtle)]">
-                LOCAL
-              </span>
-            )}
+            <span className="font-mono text-[10px] tracking-wider uppercase">
+              {isLocalMode ? "LOCAL" : "SERVER"}
+            </span>
           </div>
         )}
       </div>
@@ -343,10 +393,26 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
   return (
     <div
       onContextMenu={handleShellContextMenu}
-      className="mt-desktop-app flex h-screen w-screen flex-col overflow-hidden bg-[var(--mt-shell)] text-[var(--mt-ink)]"
+      className="mt-desktop-app relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--mt-shell)] text-[var(--mt-ink)]"
     >
-      {/* Motty-style ultra-clean 40px desktop top utility bar */}
-      <header className="z-30 flex h-10 shrink-0 items-center justify-between gap-2 bg-[var(--mt-shell)] px-2.5">
+      {/* Frameless native resize handles on desktop host when not maximized */}
+      {desktop && !maximized &&
+        RESIZE_HANDLES.map((h) => (
+          <div
+            key={h.edge}
+            onMouseDown={(e) => {
+              if (e.button === 0) desktop.startResize(h.edge);
+            }}
+            className={`fixed z-[90000] ${h.className}`}
+          />
+        ))}
+
+      {/* Unified Single Frameless Titlebar (38px, draggable, zero duplicate titlebars) */}
+      <header
+        onMouseDown={handleTitlebarMouseDown}
+        className="z-30 flex h-[38px] shrink-0 items-center justify-between gap-2 bg-[var(--mt-shell)] pl-2.5 pr-0 select-none"
+      >
+        {/* Left: Brand + Sidebar Toggle */}
         <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
@@ -357,13 +423,14 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
             {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
 
-          <Link
-            to="/admin/overview"
-            className="flex items-center gap-2 rounded-[6px] px-1.5 py-1 text-[var(--mt-ink)] no-underline hover:bg-[var(--mt-row-hover)]"
+          <button
+            type="button"
+            onClick={() => navigate("/admin/overview")}
+            className="flex items-center gap-2 rounded-[6px] px-1.5 py-1 text-[var(--mt-ink)] hover:bg-[var(--mt-row-hover)]"
           >
-            <PulseLogoMark className="h-5 w-5 shrink-0" />
-            <span className="text-[13.5px] font-semibold tracking-tight">{siteName}</span>
-          </Link>
+            <PulseLogoMark className="h-[18px] w-[18px] shrink-0" />
+            <span className="text-[13px] font-semibold tracking-tight">{siteName}</span>
+          </button>
 
           <button
             type="button"
@@ -379,103 +446,131 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
           </button>
         </div>
 
-        {/* Right compact Motty icon tool strip */}
-        <div className="flex shrink-0 items-center gap-0.5">
+        {/* Center: Raycast/Linear/VS Code style unified command trigger */}
+        <div className="hidden flex-1 justify-center px-4 md:flex">
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="mr-1 inline-flex h-7 items-center gap-2 rounded-[6px] border border-[var(--mt-border)] bg-[var(--mt-panel)] px-2 text-[11.5px] text-[var(--mt-muted)] transition-colors hover:border-[var(--mt-border-strong)] hover:text-[var(--mt-ink)]"
-            title={isZh ? "命令面板 (Ctrl+K)" : "Command Palette (Ctrl+K)"}
+            className="flex h-[26px] w-full max-w-[360px] items-center justify-between gap-2 rounded-[7px] border border-[var(--mt-border)] bg-[var(--mt-card-subtle)] px-2.5 text-[11.5px] text-[var(--mt-muted)] transition-colors hover:border-[var(--mt-border-strong)] hover:text-[var(--mt-ink)]"
           >
-            <Search className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{isZh ? "命令面板" : "Command"}</span>
-            <kbd className="hidden rounded bg-[var(--mt-card)] px-1 py-0.2 font-mono text-[10px] text-[var(--mt-subtle)] sm:inline">
+            <span className="inline-flex items-center gap-2 truncate">
+              <Search className="h-3 w-3 shrink-0 text-[var(--mt-subtle)]" />
+              <span className="truncate">
+                {isZh ? "搜索节点、监控或执行命令..." : "Search nodes, monitors, or commands..."}
+              </span>
+            </span>
+            <kbd className="shrink-0 rounded bg-[var(--mt-panel)] px-1.5 py-0.2 font-mono text-[10px] text-[var(--mt-subtle)]">
               Ctrl+K
             </kbd>
           </button>
+        </div>
 
-          <button
-            type="button"
-            onClick={openOnboardingGuide}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
-            title={t("pulse.adminShell.onboardingGuide")}
-          >
-            <Compass className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
-            title={isZh ? "刷新工作区" : "Reload"}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void i18n.changeLanguage(isZh ? "en" : "zh-CN")}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
-            title={isZh ? "Switch to English" : "切换为简体中文"}
-          >
-            <Languages className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAppearance(isDark ? "light" : "dark")}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
-            title={isDark ? t("pulse.nav.switchToLight") : t("pulse.nav.switchToDark")}
-          >
-            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate("/admin/settings/site")}
-            className={`inline-flex h-7 w-7 items-center justify-center rounded-[6px] transition-colors ${
-              isSettingsGroup
-                ? "bg-[var(--mt-sidebar-active)] text-[var(--mt-ink)]"
-                : "text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
-            }`}
-            title={`${t("pulse.adminShell.itemSettings")} (Ctrl+,)`}
-          >
-            <Settings className="h-3.5 w-3.5" />
-          </button>
-
-          {!isLocalAutoAuth && (
+        {/* Right: Minimal Utility Icons + Native Windows Caption Controls */}
+        <div className="flex h-full shrink-0 items-center">
+          <div className="flex items-center gap-0.5 pr-1.5">
             <button
               type="button"
-              onClick={() => {
-                window.location.href = "/api/logout";
-              }}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] transition-colors hover:bg-rose-500/12 hover:text-rose-500"
-              title={t("pulse.adminShell.logout")}
+              onClick={() => setPaletteOpen(true)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)] md:hidden"
+              title="Ctrl+K"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <Search className="h-3.5 w-3.5" />
             </button>
+
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
+              title={isZh ? "刷新" : "Reload"}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void i18n.changeLanguage(isZh ? "en" : "zh-CN")}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
+              title={isZh ? "Switch to English" : "切换为简体中文"}
+            >
+              <Languages className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAppearance(isDark ? "light" : "dark")}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
+              title={isDark ? t("pulse.nav.switchToLight") : t("pulse.nav.switchToDark")}
+            >
+              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+
+            {!isLocalAutoAuth && (
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = "/api/logout";
+                }}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--mt-muted)] transition-colors hover:bg-rose-500/12 hover:text-rose-500"
+                title={t("pulse.adminShell.logout")}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Native Windows Minimize / Maximize / Close caption buttons (only inside Desktop EXE) */}
+          {desktop && (
+            <div className="flex h-full items-stretch border-l border-[var(--mt-border)]">
+              <button
+                type="button"
+                onClick={() => desktop.minimize()}
+                className="inline-flex w-[42px] items-center justify-center text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
+                aria-label="Minimize"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => desktop.toggleMaximize()}
+                className="inline-flex w-[42px] items-center justify-center text-[var(--mt-muted)] transition-colors hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
+                aria-label={maximized ? "Restore" : "Maximize"}
+              >
+                {maximized ? (
+                  <Copy className="h-3 w-3 -scale-x-100" />
+                ) : (
+                  <Square className="h-3 w-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => desktop.close()}
+                className="inline-flex w-[44px] items-center justify-center text-[var(--mt-muted)] transition-colors hover:bg-rose-600 hover:text-white"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           )}
         </div>
       </header>
 
-      {/* Main Desktop Body: Left Shell Sidebar + Right Inset Rounded Workspace Panel */}
+      {/* Main Body: Left Sidebar + Right Inset Rounded Workspace Panel */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <aside
           className={`hidden shrink-0 flex-col bg-[var(--mt-shell)] transition-[width] duration-150 lg:flex ${
-            sidebarCollapsed ? "w-[54px]" : "w-[202px]"
+            sidebarCollapsed ? "w-[52px]" : "w-[196px]"
           }`}
         >
           {renderSidebarNav(sidebarCollapsed)}
         </aside>
 
-        {/* Mobile Drawer Sidebar */}
         {mobileMenuOpen && (
           <div
-            className="fixed inset-0 z-40 bg-black/45 lg:hidden"
+            className="fixed inset-0 z-40 bg-black/50 lg:hidden"
             onClick={() => setMobileMenuOpen(false)}
           >
             <aside
-              className="h-full w-60 border-r border-[var(--mt-border)] bg-[var(--mt-shell)] pt-2"
+              className="h-full w-56 border-r border-[var(--mt-border)] bg-[var(--mt-shell)] pt-2"
               onClick={(e) => e.stopPropagation()}
             >
               {renderSidebarNav(false)}
@@ -483,24 +578,25 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
           </div>
         )}
 
-        {/* Inset Rounded Workspace Surface (Motty's signature container) */}
-        <div className="mr-2 mb-2 ml-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-[var(--mt-border)] bg-[var(--mt-panel)] lg:ml-0">
+        {/* Inset Rounded Workspace Surface */}
+        <div className="mr-2 mb-2 ml-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-[var(--mt-border)] bg-[var(--mt-panel)] shadow-[0_1px_0_rgba(255,255,255,0.03)_inset] lg:ml-0">
           {isNotificationPage && (
             <div className="flex shrink-0 items-center gap-1 border-b border-[var(--mt-border)] bg-[var(--mt-card-subtle)] px-4 py-2">
               {NOTIFICATION_TABS.map((tab) => {
                 const active = location.pathname === tab.to;
                 return (
-                  <Link
+                  <button
                     key={tab.to}
-                    to={tab.to}
-                    className={`rounded-[6px] px-2.5 py-1 text-[12px] font-medium no-underline transition-colors ${
+                    type="button"
+                    onClick={() => navigate(tab.to)}
+                    className={`rounded-[6px] px-2.5 py-1 text-[12px] font-medium transition-colors ${
                       active
                         ? "bg-[var(--mt-sidebar-active)] text-[var(--mt-ink)]"
                         : "text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
                     }`}
                   >
                     {t(tab.labelKey)}
-                  </Link>
+                  </button>
                 );
               })}
             </div>
@@ -521,7 +617,7 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
               className={
                 fullBleed
                   ? "flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden"
-                  : "mx-auto w-full max-w-[1440px] px-4 py-4 sm:px-5"
+                  : "mx-auto w-full max-w-[1440px] px-5 py-4 sm:px-6"
               }
             >
               <RevealBoundary
@@ -536,33 +632,21 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
             </motion.div>
           </main>
 
-          {/* Compact Desktop Bottom Status Bar (shown on views without their own footer status bar) */}
+          {/* Clean single bottom bar (no duplicate status strings) */}
           {!hasOwnStatusBar(location.pathname) && (
             <footer className="flex h-[26px] shrink-0 items-center justify-between gap-3 border-t border-[var(--mt-border)] bg-[var(--mt-card-subtle)] px-3.5 text-[11px] text-[var(--mt-subtle)]">
-              <div className="flex min-w-0 items-center gap-3 truncate">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  <span className="text-[var(--mt-muted)]">
-                    {isLocalMode
-                      ? isZh
-                        ? "本地桌面模式"
-                        : "Local Desktop"
-                      : isZh
-                        ? "服务在线"
-                        : "Connected"}
-                  </span>
+              <div className="flex min-w-0 items-center gap-2.5 truncate">
+                <span className="font-mono text-[var(--mt-muted)]">PulseDeck</span>
+                <span className="opacity-40">·</span>
+                <span className="truncate">
+                  {isLocalMode
+                    ? isZh
+                      ? "本机隔离运行 (127.0.0.1)"
+                      : "Isolated Local Mode (127.0.0.1)"
+                    : isZh
+                      ? "服务运行中"
+                      : "Server Online"}
                 </span>
-                {proxyCores.length > 0 && (
-                  <span className="hidden font-mono text-[var(--mt-muted)] sm:inline">
-                    core: {proxyCores.join(", ")}
-                  </span>
-                )}
-                {account?.username && (
-                  <span className="hidden font-mono sm:inline">
-                    {account.username}
-                    {isLocalAutoAuth ? (isZh ? " (本机免密)" : " (loopback)") : ""}
-                  </span>
-                )}
               </div>
               <div className="flex shrink-0 items-center gap-3 font-mono">
                 <button
@@ -570,10 +654,10 @@ export default function PulseAdminShell({ content }: { content: ReactNode }) {
                   onClick={() => setPaletteOpen(true)}
                   className="hover:text-[var(--mt-ink)]"
                 >
-                  Ctrl+K {isZh ? "命令" : "Palette"}
+                  Ctrl+K
                 </button>
-                <span className="hidden md:inline">Ctrl+1~6 {isZh ? "切换" : "Views"}</span>
-                <span className="hidden sm:inline">Ctrl+, {isZh ? "设置" : "Settings"}</span>
+                <span className="hidden md:inline">Ctrl+1~6</span>
+                <span className="hidden sm:inline">Ctrl+,</span>
               </div>
             </footer>
           )}

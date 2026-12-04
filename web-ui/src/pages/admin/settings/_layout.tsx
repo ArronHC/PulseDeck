@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Outlet, useLocation } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import {
   Database,
@@ -79,6 +79,7 @@ const SETTINGS_ACCOUNT: SettingsNavItem[] = [
 export default function SettingLayout() {
   const { t, i18n } = useTranslation();
   const location = useLocation();
+  const navigate = useNavigate();
   const routeKey = location.pathname;
   const mountedKey = useRef(routeKey);
   const [filter, setFilter] = useState("");
@@ -126,10 +127,11 @@ export default function SettingLayout() {
             const active = location.pathname === item.to;
             const Icon = item.icon;
             return (
-              <Link
+              <button
                 key={item.to}
-                to={item.to}
-                className={`flex h-8 items-center gap-2 rounded-[7px] px-2.5 text-[12.5px] font-medium no-underline transition-colors ${
+                type="button"
+                onClick={() => navigate(item.to)}
+                className={`flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-left text-[12.5px] font-medium transition-colors ${
                   active
                     ? "bg-[var(--mt-sidebar-active)] text-[var(--mt-ink)]"
                     : "text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
@@ -137,7 +139,7 @@ export default function SettingLayout() {
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{t(item.labelKey)}</span>
-              </Link>
+              </button>
             );
           })}
 
@@ -149,10 +151,11 @@ export default function SettingLayout() {
             const active = location.pathname === item.to;
             const Icon = item.icon;
             return (
-              <Link
+              <button
                 key={item.to}
-                to={item.to}
-                className={`flex h-8 items-center gap-2 rounded-[7px] px-2.5 text-[12.5px] font-medium no-underline transition-colors ${
+                type="button"
+                onClick={() => navigate(item.to)}
+                className={`flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-left text-[12.5px] font-medium transition-colors ${
                   active
                     ? "bg-[var(--mt-sidebar-active)] text-[var(--mt-ink)]"
                     : "text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
@@ -160,7 +163,7 @@ export default function SettingLayout() {
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{t(item.labelKey)}</span>
-              </Link>
+              </button>
             );
           })}
         </nav>

@@ -107,22 +107,22 @@
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
 
-  /* Unified Status Hub Tokens (Motty Frost-Mist Light) */
-  --mt-shell: #eaecef;
-  --mt-panel: #f5f6f8;
+  /* Unified Status Hub Tokens (Linear / Motty Crisp Light) */
+  --mt-shell: #f2f3f5;
+  --mt-panel: #ffffff;
   --mt-card: #ffffff;
-  --mt-card-subtle: #f1f3f6;
-  --mt-sidebar-active: #dcdfe5;
-  --mt-row-hover: #eef1f5;
-  --mt-row-selected: #e2e8f4;
-  --mt-border: #e1e4ea;
-  --mt-border-strong: #cfd4de;
-  --mt-ink: #161920;
-  --mt-muted: #5f6777;
+  --mt-card-subtle: #f8f9fb;
+  --mt-sidebar-active: #e4e7ee;
+  --mt-row-hover: #f3f5f8;
+  --mt-row-selected: #e7eefb;
+  --mt-border: #e5e7ed;
+  --mt-border-strong: #cfd4df;
+  --mt-ink: #111318;
+  --mt-muted: #5d6474;
   --mt-subtle: #8b93a3;
-  --mt-accent: #16a34a;
-  --mt-accent-soft: rgba(22, 163, 74, 0.12);
-  --mt-primary-bg: #181c24;
+  --mt-accent: #10b981;
+  --mt-accent-soft: rgba(16, 185, 129, 0.12);
+  --mt-primary-bg: #111318;
   --mt-primary-fg: #ffffff;
 
   --hub-canvas: var(--mt-panel);
@@ -167,30 +167,30 @@
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
 
-  /* Unified Status Hub Tokens (Motty Obsidian-Slate Dark) */
-  --mt-shell: #101319;
-  --mt-panel: #151922;
-  --mt-card: #1b202b;
-  --mt-card-subtle: #181d27;
-  --mt-sidebar-active: #252c3a;
-  --mt-row-hover: #202736;
-  --mt-row-selected: #2a364c;
-  --mt-border: rgba(255, 255, 255, 0.08);
-  --mt-border-strong: rgba(255, 255, 255, 0.14);
-  --mt-ink: #e8ecf4;
-  --mt-muted: #8b95a7;
-  --mt-subtle: #5f697c;
-  --mt-accent: #22c55e;
-  --mt-accent-soft: rgba(34, 197, 94, 0.14);
-  --mt-primary-bg: #eef2f8;
-  --mt-primary-fg: #11141a;
+  /* Unified Status Hub Tokens (Vercel / Supabase / Linear Obsidian Dark) */
+  --mt-shell: #090a0d;
+  --mt-panel: #0e1015;
+  --mt-card: #14171f;
+  --mt-card-subtle: #11131a;
+  --mt-sidebar-active: #1d212c;
+  --mt-row-hover: #181c25;
+  --mt-row-selected: #1e293d;
+  --mt-border: rgba(255, 255, 255, 0.075);
+  --mt-border-strong: rgba(255, 255, 255, 0.145);
+  --mt-ink: #f2f4f8;
+  --mt-muted: #8b93a5;
+  --mt-subtle: #596173;
+  --mt-accent: #10b981;
+  --mt-accent-soft: rgba(16, 185, 129, 0.14);
+  --mt-primary-bg: #f2f4f8;
+  --mt-primary-fg: #090a0d;
 
   --hub-canvas: var(--mt-panel);
   --hub-surface: var(--mt-card);
   --hub-border: var(--mt-border);
   --hub-ink: var(--mt-ink);
   --hub-muted: var(--mt-muted);
-  --hub-map-land: #1d2330;
+  --hub-map-land: #181c26;
   --hub-map-stroke: rgba(255, 255, 255, 0.09);
 }
 
@@ -231,6 +231,14 @@
 /* Motty-inspired refined desktop switch override for Radix Switches */
 .rt-SwitchRoot[data-state="checked"] {
   background-color: var(--mt-accent) !important;
+}
+
+/* Ensure native Windows WebView2 <select>/<option> popups match dark/light theme */
+.dark select,
+.dark option {
+  background-color: #14171f;
+  color: #f2f4f8;
+  color-scheme: dark;
 }
 
 /* Subtle row tints matching Motty's color-accented host strips */

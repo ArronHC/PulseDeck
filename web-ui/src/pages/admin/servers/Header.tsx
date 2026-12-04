@@ -1,9 +1,7 @@
-import { useRef, useState } from "react";
 import { useNodeDetails } from "@/contexts/NodeDetailsContext";
-import { Dialog, Popover, TextField } from "@radix-ui/themes";
-import { Plus, Radar, RefreshCw } from "lucide-react";
+import { Popover } from "@radix-ui/themes";
+import { Radar, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
 import {
   DesktopButton,
   DesktopSearchInput,
@@ -11,7 +9,7 @@ import {
   DesktopToolbar,
 } from "@/components/desktop/DesktopPrimitives";
 import type { SettingsResponse } from "@/lib/api";
-import { addClient } from "./api";
+import { AddNodeTrigger } from "./AddNodeDialog";
 import AutoDiscoverySection from "./AutoDiscoverySection";
 import type { ServerView } from "./types";
 
@@ -22,6 +20,7 @@ export default function Header({
   setView,
   settings,
   settingsLoading,
+  isEmpty,
 }: {
   searchTerm: string;
   setSearchTerm: (term: string) => void;
@@ -29,37 +28,20 @@ export default function Header({
   setView: (view: ServerView) => void;
   settings: SettingsResponse;
   settingsLoading: boolean;
+  isEmpty: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
   const { refresh } = useNodeDetails();
-  const [loading, setLoading] = useState(false);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
   const discoveryLabel = t("admin.nodeTable.autoDiscovery.title", zh ? "自动发现" : "Auto-discovery");
-
-  async function handleAddNode(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (loading) return;
-    setLoading(true);
-    try {
-      await addClient(inputRef.current?.value || "");
-      refresh();
-    } catch (error) {
-      toast.error(`${t("common.error", "Error")}: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      setLoading(false);
-      setDialogOpen(false);
-    }
-  }
 
   return (
     <DesktopToolbar
       className="shrink-0"
-      left={
+      left={!isEmpty && (
         <>
           <DesktopSearchInput
-            className="min-w-40 max-w-md flex-1"
+            className="min-w-40 max-w-md flex-1 [&_input]:placeholder:text-[var(--mt-muted)]"
             value={searchTerm}
             onChange={setSearchTerm}
             placeholder={t("admin.nodeTable.searchHosts", zh ? "搜索名称、地址或标签" : "Search hosts, addresses or tags")}
@@ -73,7 +55,7 @@ export default function Header({
             ]}
           />
         </>
-      }
+      )}
       right={
         <>
           <DesktopButton onClick={refresh} title={t("pulse.common.refresh")} aria-label={t("pulse.common.refresh")}>
@@ -91,25 +73,7 @@ export default function Header({
               <AutoDiscoverySection settings={settings} loading={settingsLoading} />
             </Popover.Content>
           </Popover.Root>
-          <Dialog.Root open={dialogOpen} onOpenChange={setDialogOpen}>
-            <Dialog.Trigger>
-              <DesktopButton variant="primary" data-guide="add-node">
-                <Plus size={14} />
-                {t("admin.nodeTable.addNode")}
-              </DesktopButton>
-            </Dialog.Trigger>
-            <Dialog.Content>
-              <Dialog.Title>{t("admin.nodeTable.addNode")}</Dialog.Title>
-              <form onSubmit={handleAddNode} className="space-y-4">
-                <TextField.Root ref={inputRef} placeholder={t("admin.nodeTable.nameOptional")} aria-label={t("admin.nodeTable.nameOptional")} />
-                <div className="flex justify-end">
-                  <DesktopButton type="submit" variant="primary" disabled={loading}>
-                    {t("admin.nodeTable.addNode")}
-                  </DesktopButton>
-                </div>
-              </form>
-            </Dialog.Content>
-          </Dialog.Root>
+          {!isEmpty && <AddNodeTrigger />}
         </>
       }
     />

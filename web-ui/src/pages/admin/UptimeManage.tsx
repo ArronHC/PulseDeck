@@ -9,6 +9,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -48,6 +49,8 @@ const DEFAULT_FORM: UptimeMonitorPayload = {
   timeout_sec: 10,
   enabled: true,
 };
+
+const formFieldClass = "w-full rounded-[7px] border border-[var(--mt-border-strong)] bg-[var(--mt-panel)] px-3 py-2 text-[var(--mt-ink)] placeholder:text-[var(--mt-muted)] focus:border-[var(--mt-muted)] focus:outline-none";
 
 function monitorStatus(monitor: UptimeMonitor) {
   if (!monitor.enabled) return "paused";
@@ -318,12 +321,14 @@ export default function UptimeManagePage() {
 
   const columnLayout = "grid grid-cols-[minmax(12rem,1.15fr)_4rem_9rem_minmax(18rem,1fr)_7.5rem] items-center gap-x-3";
   const total = summary?.monitors.length ?? 0;
+  const isEmpty = !loading && total === 0;
+  const EmptyIcon = isEmpty ? Activity : Search;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col [&_option]:bg-[var(--mt-card)] [&_option]:text-[var(--mt-ink)] dark:[&_select]:[color-scheme:dark]">
       <DesktopToolbar
         className="shrink-0"
-        left={<DesktopSearchInput value={search} onChange={setSearch} placeholder={t("pulse.adminUptime.searchPlaceholder")} className="min-w-40 max-w-md flex-1" />}
+        left={!isEmpty && <DesktopSearchInput value={search} onChange={setSearch} placeholder={t("pulse.adminUptime.searchPlaceholder")} className="min-w-40 max-w-md flex-1 [&_input]:placeholder:text-[var(--mt-muted)]" />}
         right={
           <>
             <DesktopButton onClick={() => void loadAll()} disabled={loading} title={t("pulse.common.refresh")} aria-label={t("pulse.common.refresh")}>
@@ -333,40 +338,44 @@ export default function UptimeManagePage() {
               <Activity size={14} />
               {t("pulse.adminUptime.kumaSourcesBtn")}
             </DesktopButton>
-            <DesktopButton variant="primary" onClick={openCreateModal}>
-              <Plus size={14} />
-              {t("pulse.adminUptime.newMonitorBtn")}
-            </DesktopButton>
+            {!isEmpty && (
+              <DesktopButton variant="primary" onClick={openCreateModal}>
+                <Plus size={14} aria-hidden />
+                {t("pulse.adminUptime.newMonitorBtn")}
+              </DesktopButton>
+            )}
           </>
         }
       />
-      <DesktopFilterPills
-        className="shrink-0"
-        activeKey={selectedStatus}
-        onChange={setSelectedStatus}
-        items={[
-          { key: "all", label: t("common.all"), count: total },
-          { key: "up", label: t("pulse.adminUptime.up", zh ? "在线" : "Up"), count: statusCounts.up },
-          { key: "down", label: t("pulse.adminUptime.statDown"), count: statusCounts.down },
-          { key: "paused", label: t("pulse.adminUptime.statPaused"), count: statusCounts.paused },
-        ]}
-        right={groups.length > 1 && (
-          <select
-            aria-label={t("common.group")}
-            value={currentGroup}
-            onChange={(event) => setSelectedGroup(event.target.value)}
-            className="h-7 max-w-44 rounded-md border border-[var(--mt-border)] bg-[var(--mt-card)] px-2 text-xs"
-          >
-            <option value="all">{t("pulse.adminUptime.allGroups", zh ? "所有分组" : "All groups")}</option>
-            {groups.map((group) => <option key={group} value={`group:${group}`}>{group}</option>)}
-          </select>
-        )}
-      />
+      {total > 0 && (
+        <DesktopFilterPills
+          className="shrink-0"
+          activeKey={selectedStatus}
+          onChange={setSelectedStatus}
+          items={[
+            { key: "all", label: t("common.all"), count: total },
+            { key: "up", label: t("pulse.adminUptime.up", zh ? "在线" : "Up"), count: statusCounts.up },
+            { key: "down", label: t("pulse.adminUptime.statDown"), count: statusCounts.down },
+            { key: "paused", label: t("pulse.adminUptime.statPaused"), count: statusCounts.paused },
+          ]}
+          right={groups.length > 1 && (
+            <select
+              aria-label={t("common.group")}
+              value={currentGroup}
+              onChange={(event) => setSelectedGroup(event.target.value)}
+              className="h-7 max-w-44 rounded-[7px] border border-[var(--mt-border-strong)] bg-[var(--mt-card)] px-2 text-xs text-[var(--mt-ink)] hover:bg-[var(--mt-row-hover)]"
+            >
+              <option value="all">{t("pulse.adminUptime.allGroups", zh ? "所有分组" : "All groups")}</option>
+              {groups.map((group) => <option key={group} value={`group:${group}`}>{group}</option>)}
+            </select>
+          )}
+        />
+      )}
 
-      <div className="min-h-0 flex-1 overflow-auto px-4 pb-3" aria-busy={loading}>
-        <details className="group mb-2 rounded-md border border-[var(--mt-border)] bg-[var(--mt-card-subtle)] text-xs">
-          <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 font-medium text-[var(--mt-muted)] hover:text-[var(--mt-ink)]">
-            <ChevronRight size={14} className="transition-transform group-open:rotate-90" />
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto px-4 pb-3" aria-busy={loading}>
+        <details className="group my-2 shrink-0 rounded-md border border-[var(--mt-border)] bg-[var(--mt-card-subtle)] text-xs" hidden={isEmpty && incidents?.length === 0}>
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-2.5 py-1.5 font-medium text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)] [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={14} aria-hidden className="transition-transform group-open:rotate-90" />
             {t("pulse.uptime.incidentsTitle")}
             <span className="font-mono tabular-nums">{incidents?.length ?? "—"}</span>
           </summary>
@@ -392,16 +401,34 @@ export default function UptimeManagePage() {
           )}
         </details>
 
-        {total === 0 && !loading ? (
-          <div className="flex max-w-md items-start gap-3 py-6">
-            <Activity size={18} className="shrink-0 text-[var(--mt-muted)]" />
-            <div>
-              <h2 className="text-sm font-semibold">{t("pulse.adminUptime.emptyTitle")}</h2>
-              <p className="mt-1 text-xs text-[var(--mt-muted)]">{t("pulse.adminUptime.emptyDesc")}</p>
+        {!loading && groupedMonitors.size === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
+            <div className="grid h-11 w-11 place-items-center rounded-[12px] border border-[var(--mt-border-strong)] bg-[var(--mt-card)] text-[var(--mt-muted)]">
+              <EmptyIcon size={20} aria-hidden />
             </div>
+            <h2 className="mt-3 text-sm font-semibold text-[var(--mt-ink)]">
+              {isEmpty ? t("pulse.adminUptime.emptyTitle") : t("pulse.adminUptime.noMatches", zh ? "没有符合条件的监控项" : "No monitors match your filters")}
+            </h2>
+            {isEmpty ? (
+              <>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--mt-muted)]">
+                  {t("pulse.adminUptime.monitorHint", zh ? "监测服务可用性，或导入 Uptime Kuma 监控项。" : "Monitor a service or import checks from Uptime Kuma.")}
+                </p>
+                <DesktopButton variant="primary" className="mt-4" onClick={openCreateModal}>
+                  <Plus size={14} aria-hidden />
+                  {t("pulse.adminUptime.newMonitorBtn")}
+                </DesktopButton>
+              </>
+            ) : (
+              <DesktopButton className="mt-4" onClick={() => {
+                setSearch("");
+                setSelectedGroup("all");
+                setSelectedStatus("all");
+              }}>
+                {t("pulse.common.clearFilters", zh ? "清除筛选" : "Clear filters")}
+              </DesktopButton>
+            )}
           </div>
-        ) : groupedMonitors.size === 0 && !loading ? (
-          <p className="py-6 text-xs text-[var(--mt-muted)]">{t("pulse.adminUptime.noMatches", zh ? "没有符合条件的监控项" : "No monitors match your filters")}</p>
         ) : groupedMonitors.size > 0 && (
           <div className="min-w-[55rem]">
             <div className={`${columnLayout} border-b border-[var(--mt-border)] px-3 py-1.5 text-[11px] font-medium uppercase text-[var(--mt-muted)]`}>
@@ -496,7 +523,7 @@ export default function UptimeManagePage() {
           onClick={() => setMonitorModalOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface)] p-5 shadow-2xl"
+            className="w-full max-w-md max-h-[calc(100dvh-4rem)] overflow-y-auto rounded-xl border border-[var(--mt-border-strong)] bg-[var(--mt-card)] p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[var(--hub-border)] pb-3">
@@ -522,7 +549,7 @@ export default function UptimeManagePage() {
                   value={form.name}
                   onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
                   placeholder={t("pulse.adminUptime.fieldNamePlaceholder")}
-                  className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 text-sm text-[var(--hub-ink)] focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                  className={`${formFieldClass} text-sm`}
                 />
               </div>
 
@@ -532,9 +559,10 @@ export default function UptimeManagePage() {
                     {t("pulse.adminUptime.fieldProtocol")}
                   </label>
                   <select
+                    aria-label={t("pulse.adminUptime.fieldProtocol")}
                     value={form.type}
                     onChange={(e) => setForm((f) => ({ ...f, type: e.target.value }))}
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 text-sm text-[var(--hub-ink)]"
+                    className={`${formFieldClass} text-sm hover:border-[var(--mt-muted)]`}
                   >
                     <option value="http">{t("pulse.adminUptime.protocolHttp")}</option>
                     <option value="keyword">{t("pulse.adminUptime.protocolKeyword")}</option>
@@ -550,7 +578,7 @@ export default function UptimeManagePage() {
                     value={form.group}
                     onChange={(e) => setForm((f) => ({ ...f, group: e.target.value }))}
                     placeholder={t("pulse.adminUptime.fieldGroupPlaceholder")}
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 text-sm text-[var(--hub-ink)]"
+                    className={`${formFieldClass} text-sm`}
                   />
                 </div>
               </div>
@@ -570,7 +598,7 @@ export default function UptimeManagePage() {
                         ? "1.1.1.1"
                         : "https://example.com"
                   }
-                  className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-sm text-[var(--hub-ink)]"
+                  className={`${formFieldClass} font-mono text-sm`}
                 />
               </div>
 
@@ -583,7 +611,7 @@ export default function UptimeManagePage() {
                     value={form.keyword || ""}
                     onChange={(e) => setForm((f) => ({ ...f, keyword: e.target.value }))}
                     placeholder={t("pulse.adminUptime.fieldKeywordPlaceholder")}
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 text-sm text-[var(--hub-ink)]"
+                    className={`${formFieldClass} text-sm`}
                   />
                 </div>
               )}
@@ -603,7 +631,7 @@ export default function UptimeManagePage() {
                         interval_sec: Number(e.target.value) || 60,
                       }))
                     }
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-sm text-[var(--hub-ink)]"
+                    className={`${formFieldClass} font-mono text-sm`}
                   />
                 </div>
                 <div>
@@ -620,7 +648,7 @@ export default function UptimeManagePage() {
                         timeout_sec: Number(e.target.value) || 10,
                       }))
                     }
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-sm text-[var(--hub-ink)]"
+                    className={`${formFieldClass} font-mono text-sm`}
                   />
                 </div>
               </div>
@@ -628,6 +656,7 @@ export default function UptimeManagePage() {
               <label className="flex items-center gap-2 pt-1">
                 <input
                   type="checkbox"
+                  className="size-3.5 accent-[var(--mt-accent)]"
                   checked={form.enabled}
                   onChange={(e) => setForm((f) => ({ ...f, enabled: e.target.checked }))}
                 />
@@ -635,20 +664,12 @@ export default function UptimeManagePage() {
               </label>
 
               <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setMonitorModalOpen(false)}
-                  className="rounded-lg border border-[var(--hub-border)] px-3 py-1.5 text-xs font-medium text-[var(--hub-ink)]"
-                >
+                <DesktopButton onClick={() => setMonitorModalOpen(false)}>
                   {t("pulse.common.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingMonitor}
-                  className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900"
-                >
+                </DesktopButton>
+                <DesktopButton type="submit" variant="primary" disabled={savingMonitor}>
                   {savingMonitor ? t("pulse.common.saving") : t("pulse.common.save")}
-                </button>
+                </DesktopButton>
               </div>
             </form>
           </div>
@@ -662,7 +683,7 @@ export default function UptimeManagePage() {
           onClick={() => setKumaModalOpen(false)}
         >
           <div
-            className="w-full max-w-lg rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface)] p-5 shadow-2xl"
+            className="w-full max-w-lg max-h-[calc(100dvh-4rem)] overflow-y-auto rounded-xl border border-[var(--mt-border-strong)] bg-[var(--mt-card)] p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[var(--hub-border)] pb-3">
@@ -692,7 +713,7 @@ export default function UptimeManagePage() {
                 placeholder={t("pulse.adminUptime.kumaNamePlaceholder")}
                 value={kumaForm.name}
                 onChange={(e) => setKumaForm((f) => ({ ...f, name: e.target.value }))}
-                className="rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2.5 py-2 text-[var(--hub-ink)]"
+                className={formFieldClass}
               />
               <input
                 required
@@ -701,27 +722,23 @@ export default function UptimeManagePage() {
                 onChange={(e) =>
                   setKumaForm((f) => ({ ...f, base_url: e.target.value }))
                 }
-                className="rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2.5 py-2 font-mono text-[var(--hub-ink)]"
+                className={`${formFieldClass} font-mono`}
               />
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
                 <input
                   required
                   placeholder={t("pulse.adminUptime.kumaSlugPlaceholder")}
                   value={kumaForm.slug}
                   onChange={(e) => setKumaForm((f) => ({ ...f, slug: e.target.value }))}
-                  className="min-w-0 flex-1 rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-2.5 py-2 font-mono text-[var(--hub-ink)]"
+                  className={`${formFieldClass} min-w-0 flex-1 font-mono`}
                 />
-                <button
-                  type="submit"
-                  disabled={kumaBusy}
-                  className="shrink-0 rounded-lg bg-zinc-900 px-3 py-2 font-medium text-white dark:bg-zinc-100 dark:text-zinc-900"
-                >
+                <DesktopButton type="submit" variant="primary" disabled={kumaBusy}>
                   {t("pulse.common.add")}
-                </button>
+                </DesktopButton>
               </div>
             </form>
 
-            <div className="mt-4 max-h-60 divide-y divide-[var(--hub-border)] overflow-y-auto rounded-lg border border-[var(--hub-border)]">
+            <div className={kumaSources.length > 0 ? "mt-4 max-h-60 divide-y divide-[var(--mt-border)] overflow-y-auto rounded-[7px] border border-[var(--mt-border)]" : "mt-4"}>
               {kumaSources.length === 0 ? (
                 <div className="py-6 text-center text-xs text-[var(--hub-muted)]">
                   {t("pulse.adminUptime.kumaEmpty")}
@@ -738,7 +755,7 @@ export default function UptimeManagePage() {
                         {src.base_url}/status/{src.slug}
                       </div>
                       {src.last_error && (
-                        <div className="text-[11px] text-rose-500">{src.last_error}</div>
+                        <div className="text-[11px] text-rose-600 dark:text-rose-400">{src.last_error}</div>
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
@@ -746,7 +763,7 @@ export default function UptimeManagePage() {
                         type="button"
                         disabled={kumaBusy}
                         onClick={() => void handleSyncKuma(src.id)}
-                        className="rounded-md border border-[var(--hub-border)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--hub-canvas)]"
+                        className="rounded-md border border-[var(--mt-border)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--mt-row-hover)]"
                       >
                         {t("pulse.common.sync")}
                       </button>
@@ -754,7 +771,7 @@ export default function UptimeManagePage() {
                         type="button"
                         disabled={kumaBusy}
                         onClick={() => void handleDeleteKuma(src.id)}
-                        className="rounded-md p-1 text-[var(--hub-muted)] hover:text-rose-600"
+                        className="rounded-md p-1 text-[var(--mt-muted)] hover:text-rose-600 dark:hover:text-rose-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

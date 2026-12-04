@@ -682,11 +682,12 @@ export default function TrafficButton({
                     <span>{t("admin.trafficLedger.timezone")}</span>
                     <TextField.Root
                       list="traffic-node-timezones"
+                      className="dark:[color-scheme:dark]"
                       placeholder={t("admin.trafficLedger.timezonePlaceholder")}
                       value={config.timezone}
                       onChange={(e) => updateConfig("timezone", e.currentTarget.value)}
                     />
-                    <datalist id="traffic-node-timezones">
+                    <datalist id="traffic-node-timezones" className="[&_option]:bg-[var(--mt-card)] [&_option]:text-[var(--mt-ink)]">
                       {TRAFFIC_TIMEZONE_SUGGESTIONS.map((zone) => <option key={zone} value={zone} />)}
                     </datalist>
                   </label>

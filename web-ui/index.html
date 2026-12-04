@@ -14,7 +14,7 @@
     <script>
       (() => {
         const parseAppearance = (value) => {
-          if (!value) return "light";
+          if (!value) return "dark";
           try {
             const parsed = JSON.parse(value);
             return typeof parsed === "string" ? parsed : value;
@@ -29,18 +29,18 @@
           const isDark = appearance === "dark" || (appearance !== "light" && prefersDark);
           document.documentElement.classList.toggle("dark", isDark);
         } catch {
-          document.documentElement.classList.remove("dark");
+          document.documentElement.classList.add("dark");
         }
       })();
     </script>
     <style>
       :where(html) {
-        background: #ffffff;
+        background: #f3f4f6;
         color-scheme: light;
       }
 
       :where(html.dark) {
-        background: #111111;
+        background: #090a0d;
         color-scheme: dark;
       }
 

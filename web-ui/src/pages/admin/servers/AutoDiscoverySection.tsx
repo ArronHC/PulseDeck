@@ -1,7 +1,7 @@
 import React from "react";
 import { Flex, Button, Checkbox, Text, TextArea, SegmentedControl, Callout } from "@radix-ui/themes";
 import { Copy, Radar, Settings } from "lucide-react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { LoadingSwap } from "@/components/motion";
 import Loading from "@/components/loading";
@@ -21,6 +21,7 @@ const AutoDiscoverySection = ({
   loading?: boolean;
 }) => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const adKey: string = settings?.auto_discovery_key || "";
   const enabled = Boolean(adKey);
 
@@ -61,27 +62,27 @@ const AutoDiscoverySection = ({
         <Callout.Icon>
           <Radar size={16} />
         </Callout.Icon>
-        <Callout.Text>
-          <Flex direction="column" gap="2" align="start">
-            <Text weight="bold">
-              {t("admin.nodeTable.autoDiscovery.tryIt", "试试自动发现")}
-            </Text>
-            <Text size="2">
-              {t(
-                "admin.nodeTable.autoDiscovery.disabledDescription",
-                "开启自动发现后，无需逐台手动添加节点。只要在目标服务器上运行一条命令，Agent 就会携带密钥自动注册并上线，非常适合批量部署多台服务器。"
-              )}
-            </Text>
-            <Link to="/admin/settings/general">
-              <Button variant="soft" size="1">
-                <Settings size={14} />
-                {t(
-                  "admin.nodeTable.autoDiscovery.goToSettings",
-                  "前往“常规设置”开启自动发现"
-                )}
-              </Button>
-            </Link>
-          </Flex>
+        <Callout.Text className="flex flex-col items-start gap-2">
+          <Text weight="bold">
+            {t("admin.nodeTable.autoDiscovery.tryIt", "试试自动发现")}
+          </Text>
+          <Text size="2">
+            {t(
+              "admin.nodeTable.autoDiscovery.disabledDescription",
+              "开启自动发现后，无需逐台手动添加节点。只要在目标服务器上运行一条命令，Agent 就会携带密钥自动注册并上线，非常适合批量部署多台服务器。"
+            )}
+          </Text>
+          <button
+            type="button"
+            onClick={() => navigate("/admin/settings/general")}
+            className="inline-flex min-h-7 items-center gap-1.5 rounded-[6px] border border-[var(--mt-border-strong)] bg-[var(--mt-card)] px-2 text-left text-xs font-medium text-[var(--mt-ink)] transition-colors hover:bg-[var(--mt-row-hover)]"
+          >
+            <Settings size={14} className="shrink-0" aria-hidden />
+            {t(
+              "admin.nodeTable.autoDiscovery.goToSettings",
+              "前往“常规设置”开启自动发现"
+            )}
+          </button>
         </Callout.Text>
       </Callout.Root>
     );

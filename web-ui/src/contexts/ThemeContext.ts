@@ -14,7 +14,7 @@ export const allowedAppearances = ["light", "dark", "system"] as const;
 export type Appearance = typeof allowedAppearances[number];
 
 export const THEME_DEFAULTS = {
-  appearance: "light" as Appearance,
+  appearance: "dark" as Appearance,
   color: "blue" as Colors,
 } as const;
 

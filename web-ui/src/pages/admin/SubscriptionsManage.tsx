@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Square,
   Trash2,
@@ -75,6 +76,8 @@ const SPEED_TEST_MODES: Array<{ value: SpeedTestModeOption; labelKey: string }> 
   { value: "server_download", labelKey: "pulse.adminSubs.modeServerDownload" },
   { value: "browser", labelKey: "pulse.adminSubs.modeClient" },
 ];
+
+const formFieldClass = "w-full rounded-[7px] border border-[var(--mt-border-strong)] bg-[var(--mt-panel)] px-3 py-2 text-[var(--mt-ink)] placeholder:text-[var(--mt-muted)] focus:border-[var(--mt-muted)] focus:outline-none";
 
 interface SpeedTestProgress {
   completed: number;
@@ -178,7 +181,7 @@ export default function SubscriptionsManagePage() {
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || event.isComposing) return;
-      if (subModalOpen || inspectedNode || editingNode || menu) return;
+      if (!searchRef.current || subModalOpen || inspectedNode || editingNode || menu) return;
       if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]")) return;
       event.preventDefault();
       searchRef.current?.focus();
@@ -586,7 +589,9 @@ export default function SubscriptionsManagePage() {
   const activePurityCard = liveCheckResult || ippureSelf;
   const batchBusy = busyGlobal !== null || busyNodeId !== null || speedTesting;
   const latencyMode = speedMode === "server_download" ? "server_http" : speedMode;
-  const selectClass = "h-8 max-w-full rounded-[7px] border border-[var(--mt-border)] bg-[var(--mt-card)] px-2 text-xs text-[var(--mt-ink)] disabled:opacity-50";
+  const isEmpty = !loading && nodes.length === 0;
+  const EmptyIcon = isEmpty ? Globe : Search;
+  const selectClass = "h-8 max-w-full rounded-[7px] border border-[var(--mt-border-strong)] bg-[var(--mt-card)] px-2 text-xs text-[var(--mt-ink)] hover:bg-[var(--mt-row-hover)] disabled:opacity-50";
   const quickActionClass = "px-1.5! opacity-100 pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100";
   const latencyLabel = t("pulse.adminSubs.latencyTest", zh ? "测延迟" : "Test latency");
   const downloadLabel = t("pulse.adminSubs.downloadTest", zh ? "测下载" : "Test download");
@@ -677,17 +682,17 @@ export default function SubscriptionsManagePage() {
   ];
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col [&_option]:bg-[var(--mt-card)] [&_option]:text-[var(--mt-ink)] dark:[&_select]:[color-scheme:dark]">
       <DesktopToolbar
         className="shrink-0"
-        left={
+        left={!isEmpty && (
           <>
             <DesktopSearchInput
               inputRef={searchRef}
               value={searchText}
               onChange={setSearchText}
               placeholder={t("pulse.subscriptions.searchPlaceholder")}
-              className="min-w-40 max-w-md flex-1"
+              className="min-w-40 max-w-md flex-1 [&_input]:placeholder:text-[var(--mt-muted)]"
             />
             <select
               aria-label={t("pulse.adminSubs.speedModeAria")}
@@ -725,25 +730,29 @@ export default function SubscriptionsManagePage() {
               {busyGlobal === "purity" ? t("pulse.adminSubs.checking") : t("pulse.adminSubs.batchPurityBtn")}
             </DesktopButton>
           </>
-        }
+        )}
         right={
           <>
             <DesktopButton disabled={loading || batchBusy} onClick={() => void loadAll()} title={t("pulse.common.refresh")} aria-label={t("pulse.common.refresh")}>
               <RefreshCw size={14} className={loading ? "animate-spin" : undefined} />
             </DesktopButton>
-            <DesktopButton disabled={batchBusy} onClick={() => void handleRefreshAll()}>
-              <RefreshCw size={14} className={busyGlobal === "refresh" ? "animate-spin" : undefined} />
-              {t("pulse.adminSubs.refreshAllBtn")}
-            </DesktopButton>
-            <DesktopButton variant="primary" onClick={openAddModal}>
-              <Plus size={14} />
-              {t("pulse.adminSubs.addSubBtn")}
-            </DesktopButton>
+            {subscriptions.length > 0 && (
+              <DesktopButton disabled={batchBusy} onClick={() => void handleRefreshAll()}>
+                <RefreshCw size={14} className={busyGlobal === "refresh" ? "animate-spin" : undefined} />
+                {t("pulse.adminSubs.refreshAllBtn")}
+              </DesktopButton>
+            )}
+            {!isEmpty && (
+              <DesktopButton variant="primary" onClick={openAddModal}>
+                <Plus size={14} aria-hidden />
+                {t("pulse.adminSubs.addSubBtn")}
+              </DesktopButton>
+            )}
           </>
         }
       />
 
-      <div aria-label={t("pulse.subscriptions.allSubs")} className="flex shrink-0 items-stretch gap-1.5 overflow-x-auto border-b border-[var(--mt-border)] px-4 py-1.5">
+      <div aria-label={t("pulse.subscriptions.allSubs")} className="flex shrink-0 items-stretch gap-1.5 overflow-x-auto border-b border-[var(--mt-border)] px-4 py-1.5" hidden={subscriptions.length === 0 && nodes.length === 0}>
         <DesktopButton
           size="xs"
           aria-pressed={selectedSubId === "all"}
@@ -781,8 +790,8 @@ export default function SubscriptionsManagePage() {
                 <span className="flex max-w-full items-center gap-1.5 text-xs font-semibold">
                   <span className="truncate">{sub.name}</span>
                   <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--mt-muted)]">{sub.available_count}/{sub.node_count}</span>
-                  {!sub.enabled && <DesktopTag>{t("pulse.common.disabledShort")}</DesktopTag>}
-                  {sub.last_error && <AlertTriangle size={12} className="shrink-0 text-rose-500" />}
+                  {!sub.enabled && <DesktopTag className="shrink-0">{t("pulse.common.disabledShort")}</DesktopTag>}
+                  {sub.last_error && <AlertTriangle size={12} className="shrink-0 text-rose-600 dark:text-rose-400" />}
                 </span>
                 <span className="max-w-full truncate font-mono text-[10px] tabular-nums text-[var(--mt-muted)]">
                   {traffic} · <span className={expiry.urgent ? "text-rose-600 dark:text-rose-400" : undefined}>{expiry.text}</span>
@@ -797,7 +806,7 @@ export default function SubscriptionsManagePage() {
         })}
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--mt-border)] px-4 py-1.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--mt-border)] px-4 py-1.5 [&_select]:border-[var(--mt-border-strong)] [&_select]:bg-[var(--mt-card)] [&_select:hover]:bg-[var(--mt-row-hover)]" hidden={nodes.length === 0}>
         <select aria-label={t("pulse.subscriptions.allProtocols")} value={selectedProtocol} onChange={(event) => setSelectedProtocol(event.target.value)} className={selectClass}>
           <option value="all">{t("pulse.subscriptions.allProtocols")}</option>
           {protocols.map((protocol) => <option key={protocol} value={protocol}>{protocol.toUpperCase()}</option>)}
@@ -813,8 +822,8 @@ export default function SubscriptionsManagePage() {
       </div>
 
       <details className="group shrink-0 border-b border-[var(--mt-border)] bg-[var(--mt-card-subtle)]">
-        <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-1.5 text-xs font-medium hover:bg-[var(--mt-row-hover)]">
-          <ChevronRight size={14} className="text-[var(--mt-muted)] transition-transform group-open:rotate-90" />
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-1.5 text-xs font-medium hover:bg-[var(--mt-row-hover)] [&::-webkit-details-marker]:hidden">
+          <ChevronRight size={14} aria-hidden className="text-[var(--mt-muted)] transition-transform group-open:rotate-90" />
           <ShieldCheck size={14} className="text-emerald-600 dark:text-emerald-400" />
           {t("pulse.adminSubs.ippureConsoleTitle")}
           {activePurityCard && !activePurityCard.error && <span className="font-mono text-[11px] tabular-nums text-[var(--mt-muted)]">{activePurityCard.ip}</span>}
@@ -826,7 +835,7 @@ export default function SubscriptionsManagePage() {
               onChange={(event) => setProxyCheckUrl(event.target.value)}
               placeholder={t("pulse.adminSubs.proxyPlaceholder")}
               aria-label={t("pulse.adminSubs.proxyPlaceholder")}
-              className="h-8 min-w-44 flex-1 rounded-md border border-[var(--mt-border)] bg-[var(--mt-card)] px-2 font-mono text-[11px]"
+              className="h-8 min-w-44 flex-1 rounded-[7px] border border-[var(--mt-border-strong)] bg-[var(--mt-card)] px-2 font-mono text-[11px] text-[var(--mt-ink)] placeholder:text-[var(--mt-muted)] focus:border-[var(--mt-muted)] focus:outline-none"
             />
             <DesktopButton type="submit" disabled={checkingPurity}>
               <Gauge size={14} />
@@ -852,13 +861,40 @@ export default function SubscriptionsManagePage() {
       </details>
 
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-2" aria-busy={loading}>
-        {nodes.length === 0 && !loading ? (
-          <div className="flex max-w-md items-start gap-3 py-6">
-            <Globe size={18} className="shrink-0 text-[var(--mt-muted)]" />
-            <div>
-              <h2 className="text-sm font-semibold">{t("pulse.subscriptions.emptyTitle")}</h2>
-              <p className="mt-1 text-xs text-[var(--mt-muted)]">{t("pulse.adminSubs.emptyDesc")}</p>
-            </div>
+        {filteredNodes.length === 0 ? (
+          <div className="flex min-h-full flex-col items-center justify-center py-10 text-center">
+            {loading ? (
+              <LoaderCircle role="img" aria-label={t("loading")} size={18} className="animate-spin text-[var(--mt-muted)]" />
+            ) : (
+              <>
+                <div className="grid h-11 w-11 place-items-center rounded-[12px] border border-[var(--mt-border-strong)] bg-[var(--mt-card)] text-[var(--mt-muted)]">
+                  <EmptyIcon size={20} aria-hidden />
+                </div>
+                <h2 className="mt-3 text-sm font-semibold text-[var(--mt-ink)]">
+                  {isEmpty ? t("pulse.subscriptions.emptyTitle") : t("pulse.adminSubs.noMatches", zh ? "没有符合条件的节点" : "No nodes match your filters")}
+                </h2>
+                {isEmpty ? (
+                  <>
+                    <p className="mt-1 text-xs leading-relaxed text-[var(--mt-muted)]">
+                      {t("pulse.adminSubs.importHint", zh ? "导入订阅地址，或直接粘贴节点链接。" : "Import a subscription URL or paste node links.")}
+                    </p>
+                    <DesktopButton variant="primary" className="mt-4" onClick={openAddModal}>
+                      <Plus size={14} aria-hidden />
+                      {t("pulse.adminSubs.addSubBtn")}
+                    </DesktopButton>
+                  </>
+                ) : (
+                  <DesktopButton className="mt-4" onClick={() => {
+                    setSearchText("");
+                    setSelectedSubId("all");
+                    setSelectedProtocol("all");
+                    setSelectedCountry("all");
+                  }}>
+                    {t("pulse.common.clearFilters", zh ? "清除筛选" : "Clear filters")}
+                  </DesktopButton>
+                )}
+              </>
+            )}
           </div>
         ) : (
           <table className="w-full min-w-[49rem] border-separate border-spacing-0 text-left text-xs">
@@ -872,9 +908,6 @@ export default function SubscriptionsManagePage() {
               </tr>
             </thead>
             <tbody>
-              {!loading && filteredNodes.length === 0 && <tr><td colSpan={6} className="py-5 text-[var(--mt-muted)]">
-                {t("pulse.adminSubs.noMatches", zh ? "没有符合条件的节点" : "No nodes match your filters")}
-              </td></tr>}
               {filteredNodes.map((node) => {
                 const tier = getFraudTier(node.ippure?.fraud_score);
                 const isTestingNode = testingNodeIds.has(node.id);
@@ -990,7 +1023,7 @@ export default function SubscriptionsManagePage() {
           onClick={() => setInspectedNode(null)}
         >
           <div
-            className="w-full max-w-md rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface)] p-5 shadow-2xl"
+            className="w-full max-w-md max-h-[calc(100dvh-4rem)] overflow-y-auto rounded-xl border border-[var(--mt-border-strong)] bg-[var(--mt-card)] p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[var(--hub-border)] pb-3">
@@ -1069,7 +1102,7 @@ export default function SubscriptionsManagePage() {
           onClick={() => setSubModalOpen(false)}
         >
           <div
-            className="w-full max-w-lg rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface)] p-5 shadow-2xl"
+            className="w-full max-w-lg max-h-[calc(100dvh-4rem)] overflow-y-auto rounded-xl border border-[var(--mt-border-strong)] bg-[var(--mt-card)] p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[var(--hub-border)] pb-3">
@@ -1126,7 +1159,7 @@ export default function SubscriptionsManagePage() {
                     setSubForm((f) => ({ ...f, name: e.target.value }))
                   }
                   placeholder={t("pulse.adminSubs.fieldNamePlaceholder")}
-                  className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 text-sm text-[var(--hub-ink)]"
+                  className={`${formFieldClass} text-sm`}
                 />
               </div>
 
@@ -1143,7 +1176,7 @@ export default function SubscriptionsManagePage() {
                         setSubForm((f) => ({ ...f, url: e.target.value }))
                       }
                       placeholder="https://sub.example.com/api/v1/client/subscribe?token=..."
-                      className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-sm text-[var(--hub-ink)]"
+                      className={`${formFieldClass} font-mono text-sm`}
                     />
                   </div>
                   <div>
@@ -1160,7 +1193,7 @@ export default function SubscriptionsManagePage() {
                           auto_update_hours: Number(e.target.value) || 0,
                         }))
                       }
-                      className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-sm text-[var(--hub-ink)]"
+                      className={`${formFieldClass} font-mono text-sm`}
                     />
                   </div>
                 </>
@@ -1177,7 +1210,7 @@ export default function SubscriptionsManagePage() {
                       setSubForm((f) => ({ ...f, raw_content: e.target.value }))
                     }
                     placeholder="vless://...&#10;trojan://...&#10;socks5://user:pass@1.2.3.4:1080#Home"
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-xs text-[var(--hub-ink)]"
+                    className={`${formFieldClass} font-mono text-xs`}
                   />
                 </div>
               )}
@@ -1197,7 +1230,7 @@ export default function SubscriptionsManagePage() {
                         auto_speed_hours: Math.max(0, Number(e.target.value) || 0),
                       }))
                     }
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-sm text-[var(--hub-ink)]"
+                    className={`${formFieldClass} font-mono text-sm`}
                   />
                 </div>
                 <div>
@@ -1214,7 +1247,7 @@ export default function SubscriptionsManagePage() {
                         auto_purity_hours: Math.max(0, Number(e.target.value) || 0),
                       }))
                     }
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-sm text-[var(--hub-ink)]"
+                    className={`${formFieldClass} font-mono text-sm`}
                   />
                 </div>
                 <div>
@@ -1231,7 +1264,7 @@ export default function SubscriptionsManagePage() {
                         expire_alert_days: Math.max(0, Number(e.target.value) || 0),
                       }))
                     }
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-sm text-[var(--hub-ink)]"
+                    className={`${formFieldClass} font-mono text-sm`}
                   />
                 </div>
               </div>
@@ -1240,6 +1273,7 @@ export default function SubscriptionsManagePage() {
                 <label className="flex items-center gap-2 pt-1">
                   <input
                     type="checkbox"
+                    className="size-3.5 accent-[var(--mt-accent)]"
                     checked={subForm.enabled}
                     onChange={(e) =>
                       setSubForm((f) => ({ ...f, enabled: e.target.checked }))
@@ -1250,21 +1284,13 @@ export default function SubscriptionsManagePage() {
               )}
 
               <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setSubModalOpen(false)}
-                  className="rounded-lg border border-[var(--hub-border)] px-3 py-1.5 font-medium text-[var(--hub-ink)]"
-                >
+                <DesktopButton onClick={() => setSubModalOpen(false)}>
                   {t("pulse.common.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingSub}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-1.5 font-medium text-white hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900"
-                >
+                </DesktopButton>
+                <DesktopButton type="submit" variant="primary" disabled={savingSub}>
                   <Activity className="h-3.5 w-3.5" />
                   <span>{savingSub ? t("pulse.common.saving") : t("pulse.adminSubs.saveAndParse")}</span>
-                </button>
+                </DesktopButton>
               </div>
             </form>
           </div>
@@ -1278,7 +1304,7 @@ export default function SubscriptionsManagePage() {
           onClick={() => setEditingNode(null)}
         >
           <div
-            className="w-full max-w-md rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface)] p-5 shadow-2xl"
+            className="w-full max-w-md max-h-[calc(100dvh-4rem)] overflow-y-auto rounded-xl border border-[var(--mt-border-strong)] bg-[var(--mt-card)] p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[var(--hub-border)] pb-3">
@@ -1309,7 +1335,7 @@ export default function SubscriptionsManagePage() {
                       setNodeGeoForm((f) => ({ ...f, country_code: e.target.value }))
                     }
                     placeholder="HK / JP / US / SG"
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-sm uppercase text-[var(--hub-ink)]"
+                    className={`${formFieldClass} font-mono text-sm uppercase`}
                   />
                 </div>
                 <div>
@@ -1322,7 +1348,7 @@ export default function SubscriptionsManagePage() {
                       setNodeGeoForm((f) => ({ ...f, city: e.target.value }))
                     }
                     placeholder="Tokyo / Hong Kong"
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 text-sm text-[var(--hub-ink)]"
+                    className={`${formFieldClass} text-sm`}
                   />
                 </div>
               </div>
@@ -1340,7 +1366,7 @@ export default function SubscriptionsManagePage() {
                       setNodeGeoForm((f) => ({ ...f, lat: e.target.value }))
                     }
                     placeholder="35.6762"
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-sm text-[var(--hub-ink)]"
+                    className={`${formFieldClass} font-mono text-sm`}
                   />
                 </div>
                 <div>
@@ -1355,26 +1381,18 @@ export default function SubscriptionsManagePage() {
                       setNodeGeoForm((f) => ({ ...f, lng: e.target.value }))
                     }
                     placeholder="139.6503"
-                    className="w-full rounded-lg border border-[var(--hub-border)] bg-[var(--hub-canvas)] px-3 py-2 font-mono text-sm text-[var(--hub-ink)]"
+                    className={`${formFieldClass} font-mono text-sm`}
                   />
                 </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setEditingNode(null)}
-                  className="rounded-lg border border-[var(--hub-border)] px-3 py-1.5 font-medium text-[var(--hub-ink)]"
-                >
+                <DesktopButton onClick={() => setEditingNode(null)}>
                   {t("pulse.common.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingNodeGeo}
-                  className="rounded-lg bg-zinc-900 px-3.5 py-1.5 font-medium text-white hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900"
-                >
+                </DesktopButton>
+                <DesktopButton type="submit" variant="primary" disabled={savingNodeGeo}>
                   {savingNodeGeo ? t("pulse.common.saving") : t("pulse.common.save")}
-                </button>
+                </DesktopButton>
               </div>
             </form>
           </div>

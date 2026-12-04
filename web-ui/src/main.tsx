@@ -26,6 +26,7 @@ import { NodeListProvider } from "./contexts/NodeListContext";
 import { MotionProvider } from "./components/motion/MotionProvider";
 import NavigationProgress from "./components/NavigationProgress";
 import { installRoutePreload, preloadRouteChunks } from "./lib/routePreload";
+import { desktopSyncTheme } from "./lib/desktopBridge";
 
 // 页面切换：history 一变就预加载新页面的代码和数据，并驱动顶部进度条
 installRoutePreload(routes);
@@ -67,6 +68,7 @@ const App = () => {
   React.useEffect(() => {
     const isDark = resolvedAppearance === "dark";
     document.documentElement.classList.toggle("dark", isDark);
+    desktopSyncTheme(isDark);
   }, [resolvedAppearance]);
 
   const themeContextValue = useMemo(

@@ -12,8 +12,9 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { Search } from "lucide-react";
 import { toast } from "sonner";
-import { DesktopFilterPills, DesktopFooterStatus, DesktopGroupHeader } from "@/components/desktop/DesktopPrimitives";
+import { DesktopButton, DesktopFilterPills, DesktopFooterStatus, DesktopGroupHeader } from "@/components/desktop/DesktopPrimitives";
 import { DesktopContextMenu, useDesktopContextMenu } from "@/components/desktop/DesktopContextMenu";
 import { useLiveData } from "@/contexts/LiveDataContext";
 import { useNodeDetails, type NodeDetail } from "@/contexts/NodeDetailsContext";
@@ -33,9 +34,10 @@ const groupCollision: CollisionDetection = (args) =>
     ),
   });
 
-export default function NodeTable({ nodes, searchTerm, view, settings }: {
+export default function NodeTable({ nodes, searchTerm, onClearSearch, view, settings }: {
   nodes: NodeDetail[];
   searchTerm: string;
+  onClearSearch: () => void;
   view: ServerView;
   settings: SettingsResponse;
 }) {
@@ -92,7 +94,6 @@ export default function NodeTable({ nodes, searchTerm, view, settings }: {
     }
     return groups;
   }, [currentGroup, ordered, searchTerm]);
-  const visibleNodes = [...visibleGroups.values()].flat();
   const selectableNodes = [...visibleGroups].flatMap(([name, members]) => collapsed.has(name) ? [] : members);
   const selectedCount = nodes.filter((node) => selected.has(node.uuid)).length;
   const onlineIds = useMemo(() => new Set(live_data?.data?.online ?? []), [live_data?.data?.online]);
@@ -216,7 +217,19 @@ export default function NodeTable({ nodes, searchTerm, view, settings }: {
             </section>
           ))}
         </DndContext>
-        {visibleNodes.length === 0 && <p className="py-6 text-xs text-[var(--mt-muted)]">{t("nodes.empty")}</p>}
+        {visibleGroups.size === 0 && (
+          <div className="flex min-h-full flex-col items-center justify-center py-10 text-center">
+            <div className="grid h-11 w-11 place-items-center rounded-[12px] border border-[var(--mt-border-strong)] bg-[var(--mt-card)] text-[var(--mt-muted)]">
+              <Search size={20} aria-hidden />
+            </div>
+            <h2 className="mt-3 text-sm font-semibold text-[var(--mt-ink)]">
+              {t("admin.nodeTable.noMatches", zh ? "没有符合条件的服务器" : "No servers match your search")}
+            </h2>
+            <DesktopButton className="mt-4" onClick={onClearSearch}>
+              {t("pulse.common.clearSearch", zh ? "清除搜索" : "Clear search")}
+            </DesktopButton>
+          </div>
+        )}
       </div>
       <DesktopFooterStatus
         left={t("nodeCard.totalNodes", { total: nodes.length, online: nodes.filter((node) => onlineIds.has(node.uuid)).length })}

@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
@@ -117,15 +117,16 @@ const TopHeaderInner: React.FC = () => {
     <>
       <header className="z-30 flex h-10 w-full shrink-0 items-center justify-between gap-2 bg-[var(--mt-shell)] px-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <Link
-            to="/"
-            className="flex shrink-0 items-center gap-2 rounded-[6px] px-1.5 py-1 text-[var(--mt-ink)] no-underline hover:bg-[var(--mt-row-hover)]"
+          <button
+            type="button"
+            onClick={() => navigate("/")}
+            className="flex shrink-0 items-center gap-2 rounded-[6px] px-1.5 py-1 text-[var(--mt-ink)] hover:bg-[var(--mt-row-hover)]"
           >
             <PulseLogoMark className="h-5 w-5 shrink-0" />
             <span className="truncate text-[13.5px] font-semibold tracking-tight">
               {siteName}
             </span>
-          </Link>
+          </button>
 
           <nav
             aria-label={t("pulse.nav.mainNavLabel")}
@@ -137,10 +138,11 @@ const TopHeaderInner: React.FC = () => {
               const active = tab.match(location.pathname);
               const Icon = tab.icon;
               return (
-                <Link
+                <button
                   key={tab.key}
-                  to={tab.to}
-                  className={`flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 text-[12.5px] font-medium no-underline transition-colors ${
+                  type="button"
+                  onClick={() => navigate(tab.to)}
+                  className={`flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 text-[12.5px] font-medium transition-colors ${
                     active
                       ? "bg-[var(--mt-sidebar-active)] text-[var(--mt-ink)]"
                       : "text-[var(--mt-muted)] hover:bg-[var(--mt-row-hover)] hover:text-[var(--mt-ink)]"
@@ -148,7 +150,7 @@ const TopHeaderInner: React.FC = () => {
                 >
                   <Icon className="h-3.5 w-3.5" />
                   <span>{t(tab.labelKey)}</span>
-                </Link>
+                </button>
               );
             })}
           </nav>

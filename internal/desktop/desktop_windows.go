@@ -9,12 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"unsafe"
 
-	"github.com/jchv/go-webview2"
+	"github.com/jchv/go-webview2/pkg/edge"
 	"golang.org/x/sys/windows"
 )
 
@@ -22,14 +22,24 @@ const (
 	singleInstanceMutexName = `Local\PulseDeckDesktopSingleInstance`
 	showWindowMessageName   = `PulseDeck.Desktop.ShowWindow`
 
+	wsOverlappedWindow = 0x00CF0000
+
 	wmNull            = 0x0000
 	wmDestroy         = 0x0002
+	wmMove            = 0x0003
+	wmSize            = 0x0005
+	wmActivate        = 0x0006
 	wmClose           = 0x0010
 	wmQueryEndSession = 0x0011
 	wmQuit            = 0x0012
 	wmEndSession      = 0x0016
+	wmGetMinMaxInfo   = 0x0024
 	wmSetIcon         = 0x0080
+	wmNCCalcSize      = 0x0083
+	wmNCHitTest       = 0x0084
+	wmNCLButtonDown   = 0x00A1
 	wmCommand         = 0x0111
+	wmMoving          = 0x0216
 	wmUser            = 0x0400
 	wmTrayIcon        = wmUser + 0x50
 	wmLButtonUp       = 0x0202
@@ -37,12 +47,30 @@ const (
 	wmRButtonUp       = 0x0205
 	wmContextMenu     = 0x007B
 
-	iconSmall = 0
-	iconBig   = 1
+	htCaption     = 2
+	htLeft        = 10
+	htRight       = 11
+	htTop         = 12
+	htTopLeft     = 13
+	htTopRight    = 14
+	htBottom      = 15
+	htBottomLeft  = 16
+	htBottomRight = 17
 
-	swHide    = 0
-	swShow    = 5
-	swRestore = 9
+	waInactive = 0
+	iconSmall  = 0
+	iconBig    = 1
+
+	swHide     = 0
+	swShow     = 5
+	swMinimize = 6
+	swMaximize = 3
+	swRestore  = 9
+
+	swpNoSize       = 0x0001
+	swpNoMove       = 0x0002
+	swpNoZOrder     = 0x0004
+	swpFrameChanged = 0x0020
 
 	nimAdd    = 0x00000000
 	nimModify = 0x00000001
@@ -65,6 +93,13 @@ const (
 
 	hwndBroadcast = 0xFFFF
 
+	monitorDefaultToNearest = 2
+
+	dwmwaUseImmersiveDarkMode    = 20
+	dwmwaWindowCornerPreference  = 33
+	dwmwaBorderColor             = 34
+	dwmwcpRound                  = 2
+
 	menuOpenWindow  = 1001
 	menuOpenBrowser = 1002
 	menuOpenDataDir = 1003
@@ -76,6 +111,8 @@ var (
 	user32   = windows.NewLazySystemDLL("user32.dll")
 	shell32  = windows.NewLazySystemDLL("shell32.dll")
 	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
+	gdi32    = windows.NewLazySystemDLL("gdi32.dll")
+	dwmapi   = windows.NewLazySystemDLL("dwmapi.dll")
 
 	procSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
 	procSetProcessDPIAware            = user32.NewProc("SetProcessDPIAware")
@@ -83,8 +120,12 @@ var (
 	procPostMessageW                  = user32.NewProc("PostMessageW")
 	procSendMessageW                  = user32.NewProc("SendMessageW")
 	procShowWindow                    = user32.NewProc("ShowWindow")
+	procUpdateWindow                  = user32.NewProc("UpdateWindow")
 	procIsIconic                      = user32.NewProc("IsIconic")
+	procIsZoomed                      = user32.NewProc("IsZoomed")
 	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
+	procSetFocus                      = user32.NewProc("SetFocus")
+	procReleaseCapture                = user32.NewProc("ReleaseCapture")
 	procDestroyWindow                 = user32.NewProc("DestroyWindow")
 	procPostQuitMessage               = user32.NewProc("PostQuitMessage")
 	procCreatePopupMenu               = user32.NewProc("CreatePopupMenu")
@@ -93,9 +134,11 @@ var (
 	procTrackPopupMenu                = user32.NewProc("TrackPopupMenu")
 	procDestroyMenu                   = user32.NewProc("DestroyMenu")
 	procGetCursorPos                  = user32.NewProc("GetCursorPos")
-	procSetWindowLongPtrW             = user32.NewProc("SetWindowLongPtrW")
-	procSetWindowLongW                = user32.NewProc("SetWindowLongW")
-	procCallWindowProcW               = user32.NewProc("CallWindowProcW")
+	procGetSystemMetrics              = user32.NewProc("GetSystemMetrics")
+	procGetWindowRect                 = user32.NewProc("GetWindowRect")
+	procSetWindowPos                  = user32.NewProc("SetWindowPos")
+	procMonitorFromWindow             = user32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW               = user32.NewProc("GetMonitorInfoW")
 	procDefWindowProcW                = user32.NewProc("DefWindowProcW")
 	procRegisterClassExW              = user32.NewProc("RegisterClassExW")
 	procCreateWindowExW               = user32.NewProc("CreateWindowExW")
@@ -106,6 +149,12 @@ var (
 	procDestroyIcon                   = user32.NewProc("DestroyIcon")
 	procLoadIconW                     = user32.NewProc("LoadIconW")
 
+	procCreateSolidBrush = gdi32.NewProc("CreateSolidBrush")
+	procDeleteObject     = gdi32.NewProc("DeleteObject")
+
+	procDwmSetWindowAttribute      = dwmapi.NewProc("DwmSetWindowAttribute")
+	procDwmExtendFrameIntoClient   = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
+
 	procShellNotifyIconW = shell32.NewProc("Shell_NotifyIconW")
 	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
 
@@ -115,6 +164,40 @@ var (
 type point struct {
 	X int32
 	Y int32
+}
+
+type rect struct {
+	Left   int32
+	Top    int32
+	Right  int32
+	Bottom int32
+}
+
+type minMaxInfo struct {
+	PtReserved     point
+	PtMaxSize      point
+	PtMaxPosition  point
+	PtMinTrackSize point
+	PtMaxTrackSize point
+}
+
+type ncCalcSizeParams struct {
+	Rgrc  [3]rect
+	Lppos uintptr
+}
+
+type monitorInfo struct {
+	CbSize    uint32
+	RcMonitor rect
+	RcWork    rect
+	DwFlags   uint32
+}
+
+type margins struct {
+	CxLeftWidth    int32
+	CxRightWidth   int32
+	CyTopHeight    int32
+	CyBottomHeight int32
 }
 
 type msgStruct struct {
@@ -253,12 +336,14 @@ type desktopHost struct {
 	opts              Options
 	labels            trayLabels
 	hwnd              uintptr
-	origWndProc       uintptr
+	chromium          *edge.Chromium
 	hasWindow         bool
 	smallIcon         uintptr
 	bigIcon           uintptr
+	bgBrush           uintptr
 	trayAdded         bool
 	shownMinimizeHint bool
+	webReady          atomic.Bool
 	quitting          atomic.Bool
 	msgShowWindow     uint32
 	msgTaskbarCreated uint32
@@ -270,9 +355,8 @@ var (
 )
 
 func enableDPIAwareness() {
-	// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (DPI_AWARENESS_CONTEXT)-4
 	if procSetProcessDpiAwarenessContext.Find() == nil {
-		neg4 := ^uintptr(3)
+		neg4 := ^uintptr(3) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 		r, _, _ := procSetProcessDpiAwarenessContext.Call(neg4)
 		if r != 0 {
 			return
@@ -282,6 +366,76 @@ func enableDPIAwareness() {
 		_, _, _ = procSetProcessDPIAware.Call()
 	}
 }
+
+func applyDWMChrome(hwnd uintptr, dark bool) {
+	if procDwmSetWindowAttribute.Find() == nil {
+		var darkVal uint32
+		if dark {
+			darkVal = 1
+		}
+		_, _, _ = procDwmSetWindowAttribute.Call(
+			hwnd,
+			dwmwaUseImmersiveDarkMode,
+			uintptr(unsafe.Pointer(&darkVal)),
+			unsafe.Sizeof(darkVal),
+		)
+		corner := uint32(dwmwcpRound)
+		_, _, _ = procDwmSetWindowAttribute.Call(
+			hwnd,
+			dwmwaWindowCornerPreference,
+			uintptr(unsafe.Pointer(&corner)),
+			unsafe.Sizeof(corner),
+		)
+		// COLORREF is 0x00BBGGRR: dark=#22252E, light=#CFD4DE
+		borderColor := uint32(0x002E2522)
+		if !dark {
+			borderColor = 0x00DED4CF
+		}
+		_, _, _ = procDwmSetWindowAttribute.Call(
+			hwnd,
+			dwmwaBorderColor,
+			uintptr(unsafe.Pointer(&borderColor)),
+			unsafe.Sizeof(borderColor),
+		)
+	}
+	if procDwmExtendFrameIntoClient.Find() == nil {
+		// Extending 1px keeps the native Windows 11 drop shadow & rounded corners on frameless windows.
+		m := margins{0, 0, 0, 1}
+		_, _, _ = procDwmExtendFrameIntoClient.Call(hwnd, uintptr(unsafe.Pointer(&m)))
+	}
+}
+
+const desktopBridgeScript = `
+(function() {
+  if (window.__PULSEDECK_DESKTOP__) return;
+  const post = (msg) => {
+    try {
+      if (window.chrome && window.chrome.webview) {
+        window.chrome.webview.postMessage(msg);
+      }
+    } catch (_) {}
+  };
+  window.__PULSEDECK_DESKTOP__ = {
+    isDesktop: true,
+    minimize: () => post("win:minimize"),
+    toggleMaximize: () => post("win:maximize"),
+    close: () => post("win:close"),
+    startDrag: () => post("win:drag"),
+    startResize: (edge) => post("win:resize:" + edge),
+    setTheme: (mode) => post("win:theme:" + mode),
+    openExternal: (url) => post("win:open:" + url),
+  };
+  // Prevent accidental browser zoom, print, or view-source shortcuts
+  window.addEventListener("keydown", function(e) {
+    if ((e.ctrlKey || e.metaKey) && ["p", "u", "s", "=", "+", "-", "0"].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+    }
+    if (e.key === "F5" || (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) {
+      e.preventDefault();
+    }
+  }, true);
+})();
+`
 
 func runDesktop(ctx context.Context, opts Options) error {
 	runtime.LockOSThread()
@@ -309,11 +463,15 @@ func runDesktop(ctx context.Context, opts Options) error {
 		opts.DataDir = absData
 	}
 
+	// Dark obsidian brush (#0A0A0C -> COLORREF 0x000C0A0A) prevents any white flash on launch.
+	bgBrush, _, _ := procCreateSolidBrush.Call(0x000C0A0A)
+
 	host := &desktopHost{
 		opts:              opts,
 		labels:            localizedLabels(opts.URL),
 		smallIcon:         loadEmbeddedIcon(embeddedIconICO, 16),
 		bigIcon:           loadEmbeddedIcon(embeddedIconICO, 32),
+		bgBrush:           bgBrush,
 		msgShowWindow:     registerMessage(showWindowMessageName),
 		msgTaskbarCreated: registerMessage("TaskbarCreated"),
 	}
@@ -335,6 +493,9 @@ func runDesktop(ctx context.Context, opts Options) error {
 		if host.bigIcon != 0 && host.bigIcon != host.smallIcon {
 			_, _, _ = procDestroyIcon.Call(host.bigIcon)
 		}
+		if host.bgBrush != 0 {
+			_, _, _ = procDeleteObject.Call(host.bgBrush)
+		}
 		activeHostMu.Lock()
 		if activeHost == host {
 			activeHost = nil
@@ -345,83 +506,106 @@ func runDesktop(ctx context.Context, opts Options) error {
 		}
 	}()
 
-	wv := webview2.NewWithOptions(webview2.WebViewOptions{
-		Debug:     opts.Debug,
-		AutoFocus: true,
-		DataPath:  opts.CacheDir,
-		WindowOptions: webview2.WindowOptions{
-			Title:  opts.Title,
-			Width:  opts.Width,
-			Height: opts.Height,
-			Center: true,
-		},
-	})
-
-	if wv == nil {
-		// Graceful fallback when Edge WebView2 Runtime is absent on stripped Windows builds.
-		return host.runTrayBrowserFallback(ctx)
-	}
-
-	host.hasWindow = true
-	host.hwnd = uintptr(wv.Window())
-	wv.SetSize(960, 620, webview2.HintMin)
-
-	if host.bigIcon != 0 {
-		_, _, _ = procSendMessageW.Call(host.hwnd, wmSetIcon, iconBig, host.bigIcon)
-	}
-	if host.smallIcon != 0 {
-		_, _, _ = procSendMessageW.Call(host.hwnd, wmSetIcon, iconSmall, host.smallIcon)
-	}
-
-	subclassCB := windows.NewCallback(subclassWndProc)
-	host.origWndProc = setWindowLongPtr(host.hwnd, -4 /* GWLP_WNDPROC */, subclassCB)
-	host.addTrayIcon()
-
-	wv.Navigate(opts.URL)
-
-	go func() {
-		<-ctx.Done()
-		host.requestQuit()
-	}()
-
-	wv.Run()
-	return nil
-}
-
-func (h *desktopHost) runTrayBrowserFallback(ctx context.Context) error {
 	var hInst windows.Handle
 	_ = windows.GetModuleHandleEx(0, nil, &hInst)
-	className, _ := windows.UTF16PtrFromString("PulseDeckTrayFallbackWindow")
-	wndProcCB := windows.NewCallback(fallbackWndProc)
+
+	className, _ := windows.UTF16PtrFromString("PulseDeckNativeDesktopWindow")
+	wndProcCB := windows.NewCallback(mainWndProc)
 	wc := wndClassExW{
 		CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
 		HInstance:     hInst,
 		LpszClassName: className,
 		LpfnWndProc:   wndProcCB,
-		HIcon:         h.bigIcon,
-		HIconSm:       h.smallIcon,
+		HIcon:         host.bigIcon,
+		HIconSm:       host.smallIcon,
+		HbrBackground: host.bgBrush,
 	}
 	_, _, _ = procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
-	titlePtr, _ := windows.UTF16PtrFromString(h.opts.Title)
+	screenW, _, _ := procGetSystemMetrics.Call(0) // SM_CXSCREEN
+	screenH, _, _ := procGetSystemMetrics.Call(1) // SM_CYSCREEN
+	posX := uintptr(0)
+	posY := uintptr(0)
+	if screenW > uintptr(opts.Width) {
+		posX = (screenW - uintptr(opts.Width)) / 2
+	}
+	if screenH > uintptr(opts.Height) {
+		posY = (screenH - uintptr(opts.Height)) / 2
+	}
+
+	titlePtr, _ := windows.UTF16PtrFromString(opts.Title)
 	hwnd, _, _ := procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(titlePtr)),
-		0, 0, 0, 0, 0,
-		0, 0, uintptr(hInst), 0,
+		wsOverlappedWindow,
+		posX,
+		posY,
+		uintptr(opts.Width),
+		uintptr(opts.Height),
+		0,
+		0,
+		uintptr(hInst),
+		0,
 	)
 	if hwnd == 0 {
-		return fmt.Errorf("failed to create Windows tray fallback window")
+		return fmt.Errorf("failed to create Windows desktop window")
 	}
-	h.hwnd = hwnd
-	h.addTrayIcon()
-	h.showBalloon(h.labels.fallbackHead, h.labels.fallbackBody)
-	openExternal(h.opts.URL)
+	host.hwnd = hwnd
+	host.hasWindow = true
+
+	if host.bigIcon != 0 {
+		_, _, _ = procSendMessageW.Call(hwnd, wmSetIcon, iconBig, host.bigIcon)
+	}
+	if host.smallIcon != 0 {
+		_, _, _ = procSendMessageW.Call(hwnd, wmSetIcon, iconSmall, host.smallIcon)
+	}
+	applyDWMChrome(hwnd, true)
+	_, _, _ = procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpFrameChanged)
+
+	chromium := edge.NewChromium()
+	chromium.DataPath = opts.CacheDir
+	chromium.MessageCallback = host.handleWebMessage
+	chromium.SetPermission(edge.CoreWebView2PermissionKindClipboardRead, edge.CoreWebView2PermissionStateAllow)
+	host.chromium = chromium
+
+	if !chromium.Embed(hwnd) {
+		// Graceful fallback when Edge WebView2 Runtime is missing.
+		host.chromium = nil
+		host.hasWindow = false
+		_, _, _ = procShowWindow.Call(hwnd, swHide)
+		host.addTrayIcon()
+		host.showBalloon(host.labels.fallbackHead, host.labels.fallbackBody)
+		openExternal(opts.URL)
+	} else {
+		// Lock down every browser-like affordance so the window feels 100% native.
+		if settings, err := chromium.GetSettings(); err == nil && settings != nil {
+			_ = settings.PutIsStatusBarEnabled(false)
+			_ = settings.PutAreDefaultContextMenusEnabled(opts.Debug)
+			_ = settings.PutAreDevToolsEnabled(opts.Debug)
+			_ = settings.PutIsZoomControlEnabled(false)
+			_ = settings.PutIsBuiltInErrorPageEnabled(false)
+			_ = settings.PutAreBrowserAcceleratorKeysEnabled(false)
+		}
+		if ctrl := chromium.GetController(); ctrl != nil {
+			if ctrl2 := ctrl.GetICoreWebView2Controller2(); ctrl2 != nil {
+				_ = ctrl2.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: 10, G: 10, B: 12})
+			}
+		}
+		chromium.Init(desktopBridgeScript)
+		chromium.Resize()
+		chromium.Navigate(opts.URL)
+		host.webReady.Store(true)
+
+		host.addTrayIcon()
+		_, _, _ = procShowWindow.Call(hwnd, swShow)
+		_, _, _ = procUpdateWindow.Call(hwnd)
+		_, _, _ = procSetFocus.Call(hwnd)
+	}
 
 	go func() {
 		<-ctx.Done()
-		h.requestQuit()
+		host.requestQuit()
 	}()
 
 	var m msgStruct
@@ -436,44 +620,101 @@ func (h *desktopHost) runTrayBrowserFallback(ctx context.Context) error {
 	return nil
 }
 
-func subclassWndProc(hwnd, msg, wp, lp uintptr) uintptr {
-	activeHostMu.Lock()
-	host := activeHost
-	activeHostMu.Unlock()
-	if host == nil || host.hwnd != hwnd {
-		r, _, _ := procDefWindowProcW.Call(hwnd, msg, wp, lp)
-		return r
+func (h *desktopHost) handleWebMessage(msg string) {
+	switch {
+	case msg == "win:minimize":
+		_, _, _ = procShowWindow.Call(h.hwnd, swMinimize)
+	case msg == "win:maximize":
+		zoomed, _, _ := procIsZoomed.Call(h.hwnd)
+		if zoomed != 0 {
+			_, _, _ = procShowWindow.Call(h.hwnd, swRestore)
+		} else {
+			_, _, _ = procShowWindow.Call(h.hwnd, swMaximize)
+		}
+		h.notifyWindowState()
+	case msg == "win:close":
+		_, _, _ = procPostMessageW.Call(h.hwnd, wmClose, 0, 0)
+	case msg == "win:drag":
+		_, _, _ = procReleaseCapture.Call()
+		_, _, _ = procSendMessageW.Call(h.hwnd, wmNCLButtonDown, htCaption, 0)
+	case strings.HasPrefix(msg, "win:resize:"):
+		edgeName := strings.TrimPrefix(msg, "win:resize:")
+		var ht uintptr
+		switch edgeName {
+		case "left":
+			ht = htLeft
+		case "right":
+			ht = htRight
+		case "top":
+			ht = htTop
+		case "bottom":
+			ht = htBottom
+		case "top-left":
+			ht = htTopLeft
+		case "top-right":
+			ht = htTopRight
+		case "bottom-left":
+			ht = htBottomLeft
+		case "bottom-right":
+			ht = htBottomRight
+		}
+		if ht != 0 {
+			_, _, _ = procReleaseCapture.Call()
+			_, _, _ = procSendMessageW.Call(h.hwnd, wmNCLButtonDown, ht, 0)
+		}
+	case msg == "win:theme:dark":
+		applyDWMChrome(h.hwnd, true)
+		if h.chromium != nil {
+			if ctrl := h.chromium.GetController(); ctrl != nil {
+				if ctrl2 := ctrl.GetICoreWebView2Controller2(); ctrl2 != nil {
+					_ = ctrl2.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: 10, G: 10, B: 12})
+				}
+			}
+		}
+	case msg == "win:theme:light":
+		applyDWMChrome(h.hwnd, false)
+		if h.chromium != nil {
+			if ctrl := h.chromium.GetController(); ctrl != nil {
+				if ctrl2 := ctrl.GetICoreWebView2Controller2(); ctrl2 != nil {
+					_ = ctrl2.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: 243, G: 244, B: 246})
+				}
+			}
+		}
+	case strings.HasPrefix(msg, "win:open:"):
+		target := strings.TrimSpace(strings.TrimPrefix(msg, "win:open:"))
+		if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+			openExternal(target)
+		}
 	}
-
-	if handled, ret := host.handleCustomMessage(hwnd, uint32(msg), wp, lp); handled {
-		return ret
-	}
-	if host.origWndProc != 0 {
-		r, _, _ := procCallWindowProcW.Call(host.origWndProc, hwnd, msg, wp, lp)
-		return r
-	}
-	r, _, _ := procDefWindowProcW.Call(hwnd, msg, wp, lp)
-	return r
 }
 
-func fallbackWndProc(hwnd, msg, wp, lp uintptr) uintptr {
+func (h *desktopHost) notifyWindowState() {
+	if !h.webReady.Load() || h.chromium == nil || h.hwnd == 0 {
+		return
+	}
+	zoomed, _, _ := procIsZoomed.Call(h.hwnd)
+	script := fmt.Sprintf(
+		`window.dispatchEvent(new CustomEvent("pulsedeck:window-state",{detail:{maximized:%t}}));`,
+		zoomed != 0,
+	)
+	h.chromium.Eval(script)
+}
+
+func mainWndProc(hwnd, msg, wp, lp uintptr) uintptr {
 	activeHostMu.Lock()
 	host := activeHost
 	activeHostMu.Unlock()
+
 	if host != nil && host.hwnd == hwnd {
-		if handled, ret := host.handleCustomMessage(hwnd, uint32(msg), wp, lp); handled {
+		if handled, ret := host.handleWindowMessage(hwnd, uint32(msg), wp, lp); handled {
 			return ret
 		}
-		if uint32(msg) == wmDestroy {
-			_, _, _ = procPostQuitMessage.Call(0)
-			return 0
-		}
 	}
 	r, _, _ := procDefWindowProcW.Call(hwnd, msg, wp, lp)
 	return r
 }
 
-func (h *desktopHost) handleCustomMessage(hwnd uintptr, msg uint32, wp, lp uintptr) (bool, uintptr) {
+func (h *desktopHost) handleWindowMessage(hwnd uintptr, msg uint32, wp, lp uintptr) (bool, uintptr) {
 	if h.msgShowWindow != 0 && msg == h.msgShowWindow {
 		h.showOrOpen()
 		return true, 0
@@ -485,6 +726,83 @@ func (h *desktopHost) handleCustomMessage(hwnd uintptr, msg uint32, wp, lp uintp
 	}
 
 	switch msg {
+	case wmNCCalcSize:
+		if wp != 0 && h.hasWindow {
+			params := (*ncCalcSizeParams)(unsafe.Pointer(lp))
+			zoomed, _, _ := procIsZoomed.Call(hwnd)
+			if zoomed != 0 {
+				mon, _, _ := procMonitorFromWindow.Call(hwnd, monitorDefaultToNearest)
+				if mon != 0 {
+					var mi monitorInfo
+					mi.CbSize = uint32(unsafe.Sizeof(mi))
+					r, _, _ := procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi)))
+					if r != 0 {
+						params.Rgrc[0] = mi.RcWork
+					}
+				}
+			}
+			return true, 0
+		}
+
+	case wmNCHitTest:
+		if h.hasWindow {
+			zoomed, _, _ := procIsZoomed.Call(hwnd)
+			if zoomed == 0 {
+				var wr rect
+				_, _, _ = procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
+				x := int32(int16(lp & 0xFFFF))
+				y := int32(int16((lp >> 16) & 0xFFFF))
+				const border = 6
+				onLeft := x >= wr.Left && x < wr.Left+border
+				onRight := x <= wr.Right && x > wr.Right-border
+				onTop := y >= wr.Top && y < wr.Top+border
+				onBottom := y <= wr.Bottom && y > wr.Bottom-border
+				switch {
+				case onTop && onLeft:
+					return true, htTopLeft
+				case onTop && onRight:
+					return true, htTopRight
+				case onBottom && onLeft:
+					return true, htBottomLeft
+				case onBottom && onRight:
+					return true, htBottomRight
+				case onLeft:
+					return true, htLeft
+				case onRight:
+					return true, htRight
+				case onTop:
+					return true, htTop
+				case onBottom:
+					return true, htBottom
+				}
+			}
+		}
+
+	case wmGetMinMaxInfo:
+		mmi := (*minMaxInfo)(unsafe.Pointer(lp))
+		mmi.PtMinTrackSize.X = 960
+		mmi.PtMinTrackSize.Y = 620
+		return true, 0
+
+	case wmSize:
+		if h.chromium != nil {
+			h.chromium.Resize()
+		}
+		h.notifyWindowState()
+		return true, 0
+
+	case wmMove, wmMoving:
+		if h.chromium != nil {
+			_ = h.chromium.NotifyParentWindowPositionChanged()
+		}
+		return true, 0
+
+	case wmActivate:
+		if wp != waInactive && h.chromium != nil {
+			h.chromium.Focus()
+		}
+		return false, 0
+
 	case wmClose:
 		if h.hasWindow && h.opts.CloseToTray && !h.quitting.Load() {
 			_, _, _ = procShowWindow.Call(hwnd, swHide)
@@ -495,11 +813,12 @@ func (h *desktopHost) handleCustomMessage(hwnd uintptr, msg uint32, wp, lp uintp
 			return true, 0
 		}
 		h.removeTrayIcon()
-		if !h.hasWindow {
-			_, _, _ = procDestroyWindow.Call(hwnd)
-			return true, 0
-		}
-		return false, 0
+		_, _, _ = procDestroyWindow.Call(hwnd)
+		return true, 0
+
+	case wmDestroy:
+		_, _, _ = procPostQuitMessage.Call(0)
+		return true, 0
 
 	case wmQueryEndSession:
 		h.quitting.Store(true)
@@ -543,6 +862,9 @@ func (h *desktopHost) showOrOpen() {
 		_, _, _ = procShowWindow.Call(h.hwnd, swShow)
 	}
 	_, _, _ = procSetForegroundWindow.Call(h.hwnd)
+	if h.chromium != nil {
+		h.chromium.Focus()
+	}
 }
 
 func (h *desktopHost) requestQuit() {
@@ -678,15 +1000,6 @@ func copyUTF16(dst []uint16, s string) {
 	copy(dst, u16)
 }
 
-func setWindowLongPtr(hwnd uintptr, index int, newVal uintptr) uintptr {
-	if procSetWindowLongPtrW.Find() == nil {
-		r, _, _ := procSetWindowLongPtrW.Call(hwnd, uintptr(index), newVal)
-		return r
-	}
-	r, _, _ := procSetWindowLongW.Call(hwnd, uintptr(index), newVal)
-	return r
-}
-
 func openExternal(target string) {
 	verb, _ := windows.UTF16PtrFromString("open")
 	path, err := windows.UTF16PtrFromString(target)
@@ -704,7 +1017,6 @@ func openExternal(target string) {
 }
 
 func loadDefaultAppIcon() uintptr {
-	// IDI_APPLICATION = 32512
 	icon, _, _ := procLoadIconW.Call(0, 32512)
 	return icon
 }
@@ -743,7 +1055,6 @@ func loadEmbeddedIcon(ico []byte, desiredSize int) uintptr {
 		if diff < 0 {
 			diff = -diff
 		}
-		// Slightly prefer larger icons over smaller ones when distance ties.
 		score := diff * 2
 		if w < desiredSize {
 			score++
@@ -761,18 +1072,14 @@ func loadEmbeddedIcon(ico []byte, desiredSize int) uintptr {
 		return 0
 	}
 	imgBytes := ico[bestOffset : bestOffset+bestSize]
-	const lrDefaultColor = 0x00000000
 	icon, _, _ := procCreateIconFromResourceEx.Call(
 		uintptr(unsafe.Pointer(&imgBytes[0])),
 		uintptr(bestSize),
-		1,          // fIcon = TRUE
-		0x00030000, // dwVer
+		1,
+		0x00030000,
 		uintptr(desiredSize),
 		uintptr(desiredSize),
-		lrDefaultColor,
+		0,
 	)
 	return icon
 }
-
-// suppress unused import warning if syscall constants are refactored later
-var _ = syscall.Errno(0)
