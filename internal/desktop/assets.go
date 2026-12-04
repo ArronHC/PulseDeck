@@ -44,3 +44,9 @@ func AcquireSingleInstance() (SingleInstanceGuard, bool, error) {
 func Supported() bool {
 	return desktopSupported()
 }
+
+// ShowErrorDialog displays a native desktop error dialog on fatal startup
+// failures so GUI builds never fail silently without explaining why.
+func ShowErrorDialog(title, message string) {
+	showErrorDialog(title, message)
+}

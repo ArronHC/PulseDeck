@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/komari-monitor/komari/cmd/flags"
 	"github.com/komari-monitor/komari/internal/desktop"
@@ -42,6 +44,18 @@ func RunDesktop() {
 		return
 	}
 
+	defer func() {
+		if r := recover(); r != nil {
+			detail := fmt.Sprintf("Panic: %v\n\n%s", r, string(debug.Stack()))
+			logPath := writeDesktopCrashLog(detail)
+			desktop.ShowErrorDialog(
+				"PulseDeck 启动失败",
+				fmt.Sprintf("PulseDeck 遇到未预期异常并退出：%v\n\n诊断日志：%s", r, logPath),
+			)
+			os.Exit(1)
+		}
+	}()
+
 	guard, alreadyRunning, err := desktop.AcquireSingleInstance()
 	if err != nil {
 		logger.Warnf("desktop", "Single-instance check warning: %v", err)
@@ -67,6 +81,11 @@ func RunDesktop() {
 	allowFallback := !explicitListen && localmode.Enabled()
 	actualAddr, serverErr, err := app.StartHTTP(allowFallback)
 	if err != nil {
+		logPath := writeDesktopCrashLog(fmt.Sprintf("StartHTTP(%s) failed: %v", listenAddr, err))
+		desktop.ShowErrorDialog(
+			"PulseDeck 启动失败",
+			fmt.Sprintf("本地服务端口监听失败：%v\n\n诊断日志：%s", err, logPath),
+		)
 		logger.Fatalf("desktop", "failed to start local HTTP server: %v", err)
 	}
 
@@ -115,11 +134,37 @@ func RunDesktop() {
 		logger.Errorf("desktop", "Graceful shutdown reported errors: %v", shutdownErr)
 	}
 	if runErr != nil {
+		logPath := writeDesktopCrashLog(fmt.Sprintf("desktop.Run failed: %v", runErr))
+		desktop.ShowErrorDialog(
+			"PulseDeck 启动失败",
+			fmt.Sprintf("桌面窗口初始化失败：%v\n\n诊断日志：%s", runErr, logPath),
+		)
 		logger.Fatalf("desktop", "Desktop host exited with error: %v", runErr)
 	}
 	if restartRequested {
 		os.Exit(1)
 	}
+}
+
+func writeDesktopCrashLog(detail string) string {
+	candidates := []string{
+		filepath.Join(".", "data", "desktop-crash.log"),
+		filepath.Join(os.TempDir(), "pulsedeck-crash.log"),
+	}
+	entry := fmt.Sprintf("[%s]\n%s\n\n", time.Now().Format(time.RFC3339), detail)
+	for _, p := range candidates {
+		_ = os.MkdirAll(filepath.Dir(p), 0755)
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+		if err == nil {
+			_, _ = f.WriteString(entry)
+			_ = f.Close()
+			if abs, absErr := filepath.Abs(p); absErr == nil {
+				return abs
+			}
+			return p
+		}
+	}
+	return "(unable to write log)"
 }
 
 func buildDesktopEntryURL(actualAddr string) string {

@@ -113,7 +113,10 @@ var (
 	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
 	gdi32    = windows.NewLazySystemDLL("gdi32.dll")
 	dwmapi   = windows.NewLazySystemDLL("dwmapi.dll")
+	ole32    = windows.NewLazySystemDLL("ole32.dll")
 
+	procCoInitializeEx                = ole32.NewProc("CoInitializeEx")
+	procMessageBoxW                   = user32.NewProc("MessageBoxW")
 	procSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
 	procSetProcessDPIAware            = user32.NewProc("SetProcessDPIAware")
 	procRegisterWindowMessageW        = user32.NewProc("RegisterWindowMessageW")
@@ -256,6 +259,14 @@ func (g *mutexGuard) Release() {
 
 func desktopSupported() bool {
 	return true
+}
+
+func showErrorDialog(title, message string) {
+	tPtr, _ := windows.UTF16PtrFromString(title)
+	mPtr, _ := windows.UTF16PtrFromString(message)
+	const mbOK = 0x00000000
+	const mbIconError = 0x00000010
+	_, _, _ = procMessageBoxW.Call(0, uintptr(unsafe.Pointer(mPtr)), uintptr(unsafe.Pointer(tPtr)), mbOK|mbIconError)
 }
 
 func registerMessage(name string) uint32 {
@@ -441,6 +452,11 @@ func runDesktop(ctx context.Context, opts Options) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
+	// Ensure COM STA is initialized on this locked GUI OS thread (COINIT_APARTMENTTHREADED = 2).
+	if procCoInitializeEx.Find() == nil {
+		_, _, _ = procCoInitializeEx.Call(0, 2)
+	}
+
 	enableDPIAwareness()
 
 	if opts.Title == "" {
@@ -563,9 +579,18 @@ func runDesktop(ctx context.Context, opts Options) error {
 	applyDWMChrome(hwnd, true)
 	_, _, _ = procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpFrameChanged)
 
+	// Show dark-brushed window before embedding WebView2 so client rect is valid immediately.
+	_, _, _ = procShowWindow.Call(hwnd, swShow)
+	_, _, _ = procUpdateWindow.Call(hwnd)
+	_, _, _ = procSetFocus.Call(hwnd)
+
 	chromium := edge.NewChromium()
 	chromium.DataPath = opts.CacheDir
 	chromium.MessageCallback = host.handleWebMessage
+	chromium.AcceleratorKeyCallback = func(vkey uint) bool {
+		// Block browser F5 reload so the app handles refreshes cleanly.
+		return vkey == 0x74 // VK_F5
+	}
 	chromium.SetPermission(edge.CoreWebView2PermissionKindClipboardRead, edge.CoreWebView2PermissionStateAllow)
 	host.chromium = chromium
 
@@ -578,29 +603,21 @@ func runDesktop(ctx context.Context, opts Options) error {
 		host.showBalloon(host.labels.fallbackHead, host.labels.fallbackBody)
 		openExternal(opts.URL)
 	} else {
-		// Lock down every browser-like affordance so the window feels 100% native.
+		// Only call ICoreWebView2Settings v1 methods here (methods beyond
+		// PutIsBuiltInErrorPageEnabled belong to Settings2/Settings3 and would
+		// read past the v1 COM vtable, causing an immediate 0xC0000005 crash).
 		if settings, err := chromium.GetSettings(); err == nil && settings != nil {
 			_ = settings.PutIsStatusBarEnabled(false)
 			_ = settings.PutAreDefaultContextMenusEnabled(opts.Debug)
 			_ = settings.PutAreDevToolsEnabled(opts.Debug)
 			_ = settings.PutIsZoomControlEnabled(false)
 			_ = settings.PutIsBuiltInErrorPageEnabled(false)
-			_ = settings.PutAreBrowserAcceleratorKeysEnabled(false)
-		}
-		if ctrl := chromium.GetController(); ctrl != nil {
-			if ctrl2 := ctrl.GetICoreWebView2Controller2(); ctrl2 != nil {
-				_ = ctrl2.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: 10, G: 10, B: 12})
-			}
 		}
 		chromium.Init(desktopBridgeScript)
 		chromium.Resize()
 		chromium.Navigate(opts.URL)
 		host.webReady.Store(true)
-
 		host.addTrayIcon()
-		_, _, _ = procShowWindow.Call(hwnd, swShow)
-		_, _, _ = procUpdateWindow.Call(hwnd)
-		_, _, _ = procSetFocus.Call(hwnd)
 	}
 
 	go func() {
@@ -664,22 +681,8 @@ func (h *desktopHost) handleWebMessage(msg string) {
 		}
 	case msg == "win:theme:dark":
 		applyDWMChrome(h.hwnd, true)
-		if h.chromium != nil {
-			if ctrl := h.chromium.GetController(); ctrl != nil {
-				if ctrl2 := ctrl.GetICoreWebView2Controller2(); ctrl2 != nil {
-					_ = ctrl2.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: 10, G: 10, B: 12})
-				}
-			}
-		}
 	case msg == "win:theme:light":
 		applyDWMChrome(h.hwnd, false)
-		if h.chromium != nil {
-			if ctrl := h.chromium.GetController(); ctrl != nil {
-				if ctrl2 := ctrl.GetICoreWebView2Controller2(); ctrl2 != nil {
-					_ = ctrl2.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: 243, G: 244, B: 246})
-				}
-			}
-		}
 	case strings.HasPrefix(msg, "win:open:"):
 		target := strings.TrimSpace(strings.TrimPrefix(msg, "win:open:"))
 		if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
@@ -785,7 +788,7 @@ func (h *desktopHost) handleWindowMessage(hwnd uintptr, msg uint32, wp, lp uintp
 		return true, 0
 
 	case wmSize:
-		if h.chromium != nil {
+		if wp != 1 && h.chromium != nil {
 			h.chromium.Resize()
 		}
 		h.notifyWindowState()
